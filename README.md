@@ -6,7 +6,7 @@
 **Συνεπιβλέπων:** Ζέστας Ορέστης
 **Τμήμα:** Τμήμα Πληροφορικής και Τηλεπικοινωνιών, Πανεπιστήμιο Πελοποννήσου
 
-Ένα cluster από 3 κόμβους συμφωνεί σε μια κοινή σειρά εντολών (`PUT`, `DEL`, `INCR`) με τον αλγόριθμο συναίνεσης Raft. Κάθε κόμβος εφαρμόζει τις εντολές με την ίδια σειρά σε ένα τοπικό key-value store, άρα όλοι καταλήγουν με τα ίδια δεδομένα. Το σύστημα συνεχίζει να λειτουργεί όσο λειτουργεί η πλειοψηφία των κόμβων. Οι αναγνώσεις (`GET`) είναι **linearizable**: ένας client δεν βλέπει ποτέ παλιά τιμή, ακόμα και όταν πέφτει ο leader ή χάνονται μηνύματα. Αυτό ελέγχεται με δικό μας client που καταγράφει ιστορικό και με checker linearizability.
+Ένα cluster από 3 ή 5 κόμβους (ο αριθμός ρυθμίζεται) συμφωνεί σε μια κοινή σειρά εντολών (`PUT`, `DEL`, `INCR`) με τον αλγόριθμο συναίνεσης Raft. Κάθε κόμβος εφαρμόζει τις εντολές με την ίδια σειρά σε ένα τοπικό key-value store, άρα όλοι καταλήγουν με τα ίδια δεδομένα. Το σύστημα συνεχίζει να λειτουργεί όσο λειτουργεί η πλειοψηφία των κόμβων. Οι αναγνώσεις (`GET`) είναι **linearizable**: ένας client δεν βλέπει ποτέ παλιά τιμή, ακόμα και όταν πέφτει ο leader ή χάνονται μηνύματα. Αυτό ελέγχεται με δικό μας client που καταγράφει ιστορικό και με checker linearizability.
 
 ---
 
@@ -32,8 +32,10 @@
 | gRPC client (`RaftClient`) με ταυτόχρονους clients και καταγραφή ιστορικού | Ολοκληρώθηκε |
 | **Checker linearizability** (`LinearizabilityChecker`) | Ολοκληρώθηκε |
 | Fault injection από το terminal (`FAULT isolate / drop / delay / noreply`, `CRASH`) | Ολοκληρώθηκε |
-| Ρυθμιζόμενο cluster και Docker Compose 3–5 κόμβων | Επόμενο |
-| Logs / CLI σε μορφή dashboard | Προγραμματισμένο |
+| **Dashboard** στον browser (Spring Boot): κόμβοι, μηνύματα, timeline, εντολές και σφάλματα με κλικ | Ολοκληρώθηκε |
+| Ρυθμιζόμενο cluster (`-Draft.nodes=N` ή `-Draft.cluster=...`), πειράματα με 5 κόμβους | Ολοκληρώθηκε |
+| Ζεστά gRPC channels: ένας κόμβος που κάνει restart φαίνεται στους άλλους μέσα σε 1 s | Ολοκληρώθηκε |
+| Docker Compose και σφάλματα ανά σύνδεση (διαμέριση δικτύου) | Επόμενο |
 | Integration tests, CRC στο `log.bin` | Προγραμματισμένο |
 | Snapshots / log compaction, benchmarks 3/5/7 κόμβων | Προγραμματισμένο |
 
@@ -102,12 +104,24 @@
 
 Το αρνητικό τεστ δείχνει ότι η διάταξη μέτρησης (client, ιστορικό, checker) πράγματι πιάνει ένα πραγματικό λάθος. Λεπτομέρειες, χρονολόγια και logs βρίσκονται στην αναφορά της πτυχιακής.
 
+## Dashboard
+
+Κάθε κόμβος ανοίγει έναν μικρό HTTP server (Spring Boot) δίπλα στον gRPC server. Η σελίδα `http://127.0.0.1:8081/dashboard.html` ρωτά όλους τους κόμβους κάθε 400 ms και δείχνει:
+
+- τους κόμβους με τον ρόλο, το term, το log και το commit τους, και τα μηνύματα ανάμεσά τους (με επιλογή αργής κίνησης, μόνο στην οθόνη)·
+- για τον επιλεγμένο κόμβο: ψήφο, τελευταία εκλογή και τι ξέρει για κάθε peer·
+- **Timeline** με τα γεγονότα όλων των κόμβων σε μία σειρά, και **Terminal** για εντολές (`PUT x 5`, `GET x`, ...)·
+- σφάλματα με δεξί κλικ σε κόμβο: `Isolate`, `Drop %`, `Delay`, `NoReply`, `Off`, `Crash`.
+
+API ανά κόμβο: `GET /status`, `GET /events?after=N`, `POST /fault`, `POST /command`, `POST /crash`.
+
 ---
 
 ## Τεχνολογίες
 
 - **Java 21**, **Maven**
 - **gRPC 1.68.1** και **Protocol Buffers 3.25.5** για την επικοινωνία κόμβων και clients
+- **Spring Boot 3.3.2** μόνο για το HTTP API του dashboard
 - **JUnit 5** για τα tests
 
 ## Δομή του project
@@ -118,6 +132,7 @@ raft-kv/
 ├── src/main/proto/raft.proto            το συμβόλαιο: μηνύματα και RPC (κόμβοι και clients)
 ├── src/main/java/gr/uop/ds/raft/
 │   ├── Raft.java                        main: ξεκινάει gRPC server + κόμβο, διαβάζει εντολές από το terminal
+│   ├── ClusterConfig.java               τα μέλη του cluster (-Draft.nodes / -Draft.cluster)
 │   ├── RaftServiceImpl.java             δέχεται τα RPC και τα προωθεί στον RaftNode
 │   ├── RaftNode.java                    ο αλγόριθμος: εκλογές, Pre-Vote, CheckQuorum, replication, commit, ReadIndex
 │   ├── RaftLog.java                     το log και οι κανόνες του (consistency check, συγκρούσεις)
@@ -125,14 +140,17 @@ raft-kv/
 │   ├── PersistentState.java             αποθήκευση currentTerm / votedFor (tmp + fsync + atomic move)
 │   ├── KvStore.java                     η state machine: key-value store με client sessions
 │   ├── FaultInjector.java               fault injection σε επίπεδο gRPC (isolate, drop, delay, noreply)
-│   ├── NodeLogger.java                  logs με χρόνο, term, ρόλο και κατηγορία
+│   ├── NodeLogger.java                  logs με χρόνο, term, ρόλο και κατηγορία (και τα 500 τελευταία για το dashboard)
+│   ├── NodeStatus.java                  στιγμιότυπο της κατάστασης ενός κόμβου (STATUS και dashboard)
 │   ├── Stats.java                       μετρήσεις για την εντολή STATS
 │   ├── RaftClient.java                  ξεχωριστός gRPC client: ταυτόχρονοι clients, ιστορικό CSV
-│   └── LinearizabilityChecker.java      checker linearizability (Wing & Gong + Lowe)
-└── src/test/java/gr/uop/ds/raft/
-    ├── RaftLogTest.java                 14 tests
-    ├── KvStoreTest.java                 6 tests
-    └── LogStorageTest.java              3 tests
+│   ├── LinearizabilityChecker.java      checker linearizability (Wing & Gong + Lowe)
+│   └── admin/                           HTTP API του dashboard (DashboardServer, AdminController, dto/)
+├── src/main/resources/static/dashboard.html   η σελίδα του dashboard
+├── src/test/java/gr/uop/ds/raft/
+│   ├── RaftLogTest.java                 14 tests
+│   ├── KvStoreTest.java                 6 tests
+│   └── LogStorageTest.java              3 tests               logs των πειραμάτων με 5 κόμβους
 ```
 
 Κάθε κόμβος κρατά την κατάστασή του στο `data/<nodeId>/` (`state.txt`, `log.bin`). Για καθαρή εκκίνηση: `rm -rf data`.
@@ -158,7 +176,18 @@ mvn -q exec:java "-Dexec.mainClass=gr.uop.ds.raft.Raft" "-Dexec.args=node3" "-Dr
 
 Για να κρατήσεις τα logs σε αρχείο:  (Προαιρετικό αλλά βοηθητικό)
 1. Πρόσθεσε έναν φάκελο στο project ονόματι 'logs' (mkdir logs μέσα στο φάκελο του Project)
-2. πρόσθεσε `"-Draft.color=false" 2>&1 | tee logs/node1-log.log` δεξιά στην ετνολή που φαίνεται παραπάνω
+2. πρόσθεσε `"-Draft.color=false" 2>&1 | tee logs/node1-log.log` δεξιά στην εντολή που φαίνεται παραπάνω
+3. Όταν ξαναξεκινάς έναν κόμβο, γράψε `tee -a` (συνέχεια στο ίδιο αρχείο) ή άλλο όνομα αρχείου, αλλιώς το παλιό log σβήνεται.
+
+**Cluster 5 κόμβων:** πέντε terminals, το ίδιο με `"-Draft.nodes=5"` και `node1` έως `node5`. Με 5 JVM στο ίδιο μηχάνημα βάλε όριο μνήμης, αλλιώς η RAM γεμίζει και οι κόμβοι αρχίζουν να μοιάζουν νεκροί ο ένας στον άλλον:
+
+```bash
+MAVEN_OPTS="-Xmx256m -XX:+UseSerialGC" mvn -q exec:java "-Dexec.mainClass=gr.uop.ds.raft.Raft" "-Dexec.args=node1" "-Draft.nodes=5" "-Draft.heartbeat=100"
+```
+
+Με `exec:java` ο κόμβος τρέχει μέσα στο JVM του Maven, γι' αυτό οι ρυθμίσεις μνήμης μπαίνουν στο `MAVEN_OPTS` και όχι στα `-D...`. Ξεκίνα πειράματα αφού **όλοι** οι κόμβοι τυπώσουν `dashboard API on ...`.
+
+**Dashboard:** άνοιξε `http://127.0.0.1:8081/dashboard.html` (από οποιονδήποτε κόμβο: node2 → 8082 κ.λπ.).
 
 ### Διακόπτες
 
@@ -185,6 +214,17 @@ timing: heartbeat=100 ms, election timeout=1500-3000 ms, pre-vote=on, check-quor
 |---|---|---|---|
 | `raft.heartbeat` | `500` | Κάθε πόσο ο leader στέλνει heartbeat | Στα πειράματα 100. Μικρότερο σημαίνει πιο γρήγορη ανίχνευση και μικρότερη ουρά, αλλά περισσότερα μηνύματα. |
 | `raft.electionMin` / `raft.electionMax` | `1500` / `3000` | Όρια του τυχαίου election timeout | Πρέπει να είναι πολύ μεγαλύτερα από το heartbeat και τον χρόνο ενός RPC (Raft §5.6). |
+
+**Cluster και dashboard** (στους κόμβους και στον `RaftClient`, ίδια τιμή σε όλους):
+
+| Διακόπτης | Default | Τι ορίζει |
+|---|---|---|
+| `raft.nodes` | `3` | Πλήθος κόμβων: `node1..nodeN` στο `localhost`, θύρες `50051..5005N` |
+| `raft.cluster` | — | Ρητή λίστα, π.χ. `node1=10.0.0.1:50051,node2=10.0.0.2:50051`. Αν δοθεί, αγνοείται το `raft.nodes` |
+| `raft.http` | `true` | Με `false` δεν ξεκινά το HTTP API (ούτε το dashboard) |
+| `raft.httpPort` | `8080 + (gRPC θύρα − 50050)` | Θύρα του HTTP API: node1 → 8081, node2 → 8082, ... |
+
+Όλοι οι κόμβοι πρέπει να ξεκινούν με την **ίδια** λίστα μελών. Με διαφορετική λίστα, κάθε κόμβος μετράει άλλη πλειοψηφία.
 
 **Logs** (στους κόμβους):
 
@@ -228,6 +268,7 @@ timing: heartbeat=100 ms, election timeout=1500-3000 ms, pre-vote=on, check-quor
 | `FAULT noreply` | Τα RPC του κόμβου φτάνουν, αλλά οι απαντήσεις προς αυτόν χάνονται |
 | `FAULT off` | Τέλος των σφαλμάτων |
 | `CRASH` | Άμεσος τερματισμός της διεργασίας (σαν διακοπή ρεύματος) |
+| `EVENTS` | Τα 20 τελευταία γεγονότα του κόμβου (τα ίδια που δείχνει το Timeline του dashboard) |
 | `PREVOTE on/off`, `VERBOSE on/off`, `HELP` | |
 
 **Client και έλεγχος linearizability:**
@@ -246,17 +287,19 @@ java -cp target/classes gr.uop.ds.raft.LinearizabilityChecker logs/history.csv
 
 ## Γνωστοί περιορισμοί (τρέχουσα φάση)
 
-- Το cluster είναι σταθερό στον κώδικα: 3 κόμβοι σε `localhost`, θύρες 50051–50053.
+- Τα μέλη του cluster ορίζονται στην εκκίνηση και δεν αλλάζουν όσο τρέχει (δεν υλοποιείται αλλαγή μελών).
+- Τα πειράματα τρέχουν όλους τους κόμβους στο ίδιο μηχάνημα: μνήμη και CPU είναι κοινές, και ένας νεκρός κόμβος απαντά αμέσως «connection refused».
+- Το dashboard έχει τη λίστα κόμβων μέσα στο `dashboard.html` (`NODES`): για 5 κόμβους προστίθενται εκεί οι node4 και node5.
+- Η πρώτη εκλογή μετά από restart ενός κόμβου είναι ~100 ms πιο αργή (ο κώδικας του gRPC τρέχει για πρώτη φορά στο JVM).
 - Δεν υπάρχουν snapshots / log compaction: το `log.bin` μεγαλώνει συνέχεια και ξαναγράφεται ολόκληρο στον δίσκο.
 - Το `log.bin` δεν έχει checksum (CRC), άρα μια μισογραμμένη εγγραφή δεν ανιχνεύεται.
 - Οι client sessions κρατιούνται στη μνήμη και δεν λήγουν ποτέ.
-- Με δύο από τους τρεις κόμβους σε σφάλμα το cluster σταματά να απαντά (διαλέγει συνέπεια αντί για διαθεσιμότητα, όπως προβλέπει ο Raft).
-- Δεν υλοποιείται αλλαγή μελών του cluster.
+- Χωρίς πλειοψηφία (2 από τους 3 ή 3 από τους 5 κόμβους σε σφάλμα) το cluster σταματά να απαντά: διαλέγει συνέπεια αντί για διαθεσιμότητα, όπως προβλέπει ο Raft.
 
 ## Επόμενα βήματα
 
-1. Ρυθμιζόμενο cluster (διευθύνσεις από ρυθμίσεις) και Docker Compose 3 και 5 κόμβων.
-2. Logs και CLI σε μορφή dashboard.
+1. Σφάλματα ανά σύνδεση (π.χ. διαμέριση {1,2} | {3,4,5}) και Docker Compose 3 και 5 κόμβων.
+2. Το dashboard να παίρνει τη λίστα κόμβων από τον ίδιο τον κόμβο, αντί για το `dashboard.html`.
 3. Integration tests (πτώση leader, διαμέριση, restart) και CRC στο `log.bin`.
 4. Snapshots και log compaction.
 5. Benchmarks με 3/5/7 κόμβους και αυξανόμενο φόρτο, Toxiproxy στο Docker.

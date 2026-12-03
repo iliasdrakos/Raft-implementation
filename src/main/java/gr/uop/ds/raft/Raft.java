@@ -32,9 +32,9 @@ public class Raft {
      * @param args args[0] is the id of this node (default is "node1")
      */
     public static void main(String[] args) throws Exception {
-        Map<String, Integer> cluster = Map.of("node1", 50051, "node2", 50052, "node3", 50053);
+        Map<String, String> cluster = ClusterConfig.load();        
         String nodeId = args.length > 0 ? args[0] : "node1";
-        int port = cluster.get(nodeId);
+        int port = ClusterConfig.port(cluster, nodeId);
         FaultInjector faults = new FaultInjector();
         RaftNode node = new RaftNode(nodeId, cluster,faults);
         Server server = ServerBuilder.forPort(port)

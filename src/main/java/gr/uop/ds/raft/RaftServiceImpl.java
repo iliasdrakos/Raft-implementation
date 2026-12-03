@@ -25,8 +25,7 @@ public class RaftServiceImpl extends RaftServiceGrpc.RaftServiceImplBase {
      */
     @Override
     public void requestVote(VoteRequest req, StreamObserver<VoteResponse> out) {
-        out.onNext(node.onRequestVote(req));
-        out.onCompleted();
+        answer(out, () -> node.onRequestVote(req), "RequestVote");
     }
 
     /**
@@ -36,8 +35,7 @@ public class RaftServiceImpl extends RaftServiceGrpc.RaftServiceImplBase {
      */
     @Override
     public void appendEntries(AppendRequest req, StreamObserver<AppendResponse> out) {
-        out.onNext(node.onAppendEntries(req));
-        out.onCompleted();
+        answer(out, () -> node.onAppendEntries(req), "AppendEntries");
     }
 
     /**    
@@ -46,8 +44,19 @@ public class RaftServiceImpl extends RaftServiceGrpc.RaftServiceImplBase {
      */
     @Override
     public void clientCommand(CommandRequest req, StreamObserver<CommandResponse> out) {
-        out.onNext(node.submit(req.getCommand(), req.getClientId(), req.getSeq()));
-        out.onCompleted();
+        answer(out, () -> node.submit(req.getCommand(), req.getClientId(), req.getSeq()), "ClientCommand");
+    }
+
+    // runs one RPC handler; if it throws, print the real cause instead of letting gRPC answer a bare UNKNOWN
+    private <T> void answer(StreamObserver<T> out, java.util.function.Supplier<T> handler, String rpc) {
+        try {
+            out.onNext(handler.get());
+            out.onCompleted();
+        } catch (Throwable t) {
+            System.err.println("[" + node.getNodeId() + "] " + rpc + " handler failed: " + t);
+            t.printStackTrace();
+            out.onError(io.grpc.Status.INTERNAL.withDescription(t.toString()).asRuntimeException());
+        }
     }
 
     /**    
@@ -56,7 +65,6 @@ public class RaftServiceImpl extends RaftServiceGrpc.RaftServiceImplBase {
      */
     @Override 
     public void preVote(VoteRequest req, StreamObserver<VoteResponse> out) {
-        out.onNext(node.onPreVote(req));
-        out.onCompleted();
+        answer(out, () -> node.onPreVote(req), "PreVote");
     }
 }

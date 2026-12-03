@@ -38,6 +38,7 @@ import gr.uop.ds.raft.proto.LogEntry;
 import gr.uop.ds.raft.proto.RaftServiceGrpc;
 import gr.uop.ds.raft.proto.VoteRequest;
 import gr.uop.ds.raft.proto.VoteResponse;
+import io.grpc.ConnectivityState;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.Status;
@@ -121,11 +122,11 @@ public class RaftNode {
      * so a restarted node never goes back to an older term and never forgets its vote.
      * Also opens one gRPC channel to every other node of the cluster.
      * @param nodeId  the id of this node, e.g. "node1"
-     * @param cluster all nodes of the cluster (id -> port), including this one
+     * @param cluster all nodes of the cluster (id -> host:port), including this one
      * @param faults the fault injector; every RPC we send passes through it
      * @throws IOException if the saved state cannot be read
      */
-    public RaftNode(String nodeId, Map<String, Integer> cluster, FaultInjector faults) throws IOException {
+    public RaftNode(String nodeId, Map<String, String> cluster, FaultInjector faults) throws IOException {
         this.nodeId = nodeId;
         this.out = new NodeLogger(nodeId);
         this.storage = new PersistentState(nodeId);
@@ -135,7 +136,7 @@ public class RaftNode {
         this.votedFor = saved.votedFor();
         for (var e : cluster.entrySet()) {
             if (e.getKey().equals(nodeId)) continue;
-            ManagedChannel ch = ManagedChannelBuilder.forAddress("localhost", e.getValue())
+            ManagedChannel ch = ManagedChannelBuilder.forTarget(e.getValue())
                     .usePlaintext().intercept(faults).build();
             channels.put(e.getKey(), ch);
             ch.getState(true);
@@ -160,6 +161,9 @@ public class RaftNode {
     public void start() {
         resetElectionTimer();
         scheduler.scheduleAtFixedRate(this::sendHeartbeatsIfLeader, 0, HEARTBEAT_MS, TimeUnit.MILLISECONDS);
+        // followers never talk to each other: a channel to a peer that restarted stays IDLE until the
+        // next election, and that election pays for the reconnect. Reconnect in the background instead.
+        scheduler.scheduleAtFixedRate(this::keepChannelsWarm, 1000, 1000, TimeUnit.MILLISECONDS);
     }
 
     // Election Timer is random because we don't want all of them to become a candidate and vote them self because we are going to be in a infinite election
@@ -307,13 +311,18 @@ public class RaftNode {
         long now = System.currentTimeMillis();
         boolean heardFromLeaderRecently =
                 role == Role.LEADER || (currentLeader != null && now - lastHeartbeatAt < ELECTION_MIN_MS);
+        boolean logOk = log.isUpToDate(req.getLastLogTerm(), req.getLastLogIndex());
         boolean grant = req.getTerm() >= currentTerm
-        && log.isUpToDate(req.getLastLogTerm(), req.getLastLogIndex())
+        && logOk
         && !heardFromLeaderRecently;
 
+        String why = "";
+        if (heardFromLeaderRecently) why = " (we have a leader)";
+        else if (!logOk) why = " (its log " + req.getLastLogIndex() + "/t" + req.getLastLogTerm()
+                + " is behind ours " + log.lastIndex() + "/t" + log.lastTerm() + ")";
+        else if (req.getTerm() < currentTerm) why = " (its term is older than ours " + currentTerm + ")";
         print(VOTE, "PRE-VOTE " + (grant ? "yes" : "no") + " to " + req.getCandidateId()
-                + " for term " + req.getTerm()
-                + (heardFromLeaderRecently ? " (we have a leader)" : ""));
+        + " for term " + req.getTerm() + why);
         return VoteResponse.newBuilder()
                 .setTerm(currentTerm)
                 .setVoteGranted(grant)
@@ -513,7 +522,8 @@ public class RaftNode {
         // outside the lock, like startElection
         for (String id : asyncPeers.keySet()) {
             print(SEND, "-> " + id + " PreVote " + NodeLogger.fmt(req));
-            asyncPeers.get(id).withDeadlineAfter(300, TimeUnit.MILLISECONDS)
+            try {
+                 asyncPeers.get(id).withDeadlineAfter(300, TimeUnit.MILLISECONDS)
                     .preVote(req, new StreamObserver<VoteResponse>() {
                         @Override public void onNext(VoteResponse resp) { onPreVoteResponse(id, proposedTerm, resp); }
                         @Override public void onError(Throwable t) {
@@ -521,6 +531,13 @@ public class RaftNode {
                         }
                         @Override public void onCompleted() { }
                     });
+
+            } catch(Throwable t) {
+                // the call failed before it was sent: count it as a failed answer, go on with the next peer
+                System.err.println("[" + nodeId + "] PreVote to " + id + " could not be sent: " + t);
+                t.printStackTrace();
+                onPreVoteFailed(id, proposedTerm, "LOCAL");
+            }
         }
     }
 
@@ -703,7 +720,8 @@ public class RaftNode {
         // outside the lock: ask every peer at the same time, nobody waits for anybody
         for (String id : asyncPeers.keySet()) {
             print(SEND, "-> " + id + " " + NodeLogger.fmt(req));
-            asyncPeers.get(id).withDeadlineAfter(300, TimeUnit.MILLISECONDS)
+            try {
+                asyncPeers.get(id).withDeadlineAfter(300, TimeUnit.MILLISECONDS)
                     .requestVote(req, new StreamObserver<VoteResponse>() {
                         @Override public void onNext(VoteResponse resp) { onVoteResponse(id, electionTerm, resp); }
                         @Override public void onError(Throwable t) {
@@ -711,18 +729,45 @@ public class RaftNode {
                         }
                         @Override public void onCompleted() { }
                     });
+            } catch(Throwable t) {
+                // the call failed before it was sent: count it as a failed answer, go on with the next peer
+                System.err.println("[" + nodeId + "] RequestVote to " + id + " could not be sent: " + t);
+                t.printStackTrace();
+                onVoteFailed(id, electionTerm, "LOCAL");
+            }
         }
     }
 
     // the election timer fired: with Pre-Vote we first ask, otherwise we start the election at once
     private void onElectionTimeout(long generation) {
-        synchronized (this) {
-            // cancel(false) cannot stop a timer that already fired and waits for the lock:
-            // if the timer was reset in the meantime, this timeout is stale
-            if (generation != timerGeneration) return;
+        try {
+                synchronized (this) {
+                // cancel(false) cannot stop a timer that already fired and waits for the lock:
+                // if the timer was reset in the meantime, this timeout is stale
+                if (generation != timerGeneration) return;
+            }
+            if (preVoteEnabled) startPreVote();
+            else startElection();
+        } catch(Throwable t) {
+            // a scheduled task that throws dies SILENTLY we need to print it and keep the timer alive
+            System.err.println("[" + nodeId + "] election timeout failed: " + t);
+            t.printStackTrace();
+            resetElectionTimer();
         }
-        if (preVoteEnabled) startPreVote();
-        else startElection();
+    }
+
+    private void keepChannelsWarm() {
+        try {
+            for (ManagedChannel ch : channels.values()) { 
+                ConnectivityState state = ch.getState(true); // does something only if the channel is IDLE
+                // a channel in backoff fails every call at once, even if the peer is already back:
+                // try to connect now, so a peer that restarted is found within 1 s
+                if (state == ConnectivityState.TRANSIENT_FAILURE) ch.resetConnectBackoff();
+            } 
+        } catch (Throwable t) {
+            // a scheduled task that throws dies SILENTLY
+            System.err.println("[" + nodeId + "] keepChannelsWarm failed: " + t);
+        }
     }
 
     // Heartbeats (only the leader)

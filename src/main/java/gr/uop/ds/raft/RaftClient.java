@@ -37,8 +37,8 @@ import io.grpc.StatusRuntimeException;
  */
 public class RaftClient {
 
-    private static final Map<String, Integer> CLUSTER = Map.of("node1", 50051, "node2", 50052, "node3", 50053);
-    private static final List<String> NODES = List.of("node1", "node2", "node3");
+    private static final Map<String, String> CLUSTER = ClusterConfig.load();
+    private static final List<String> NODES = List.copyOf(CLUSTER.keySet()); // the same members as the nodes
 
     private static final long RPC_DEADLINE_MS = 2000; // the leader itself waits up to 1500 ms for a commit
     private static final long GIVE_UP_MS = 5000;      // per operation, retries included
@@ -59,7 +59,7 @@ public class RaftClient {
 
     private RaftClient(String historyFile) throws IOException {
         for (String node : NODES) {
-            ManagedChannel ch = ManagedChannelBuilder.forAddress("localhost", CLUSTER.get(node)).usePlaintext().build();
+            ManagedChannel ch = ManagedChannelBuilder.forTarget(CLUSTER.get(node)).usePlaintext().build();
             channels.add(ch);
             stubs.put(node, RaftServiceGrpc.newBlockingStub(ch));
         }
