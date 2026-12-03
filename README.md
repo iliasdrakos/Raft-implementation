@@ -150,7 +150,7 @@ raft-kv/
 ├── src/test/java/gr/uop/ds/raft/
 │   ├── RaftLogTest.java                 14 tests
 │   ├── KvStoreTest.java                 6 tests
-│   └── LogStorageTest.java              3 tests               logs των πειραμάτων με 5 κόμβους
+│   └── LogStorageTest.java              3 tests
 ```
 
 Κάθε κόμβος κρατά την κατάστασή του στο `data/<nodeId>/` (`state.txt`, `log.bin`). Για καθαρή εκκίνηση: `rm -rf data`.
