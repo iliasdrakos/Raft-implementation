@@ -8,10 +8,16 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
 import java.util.Map;
+
+import gr.uop.ds.raft.ClusterConfig;
 import gr.uop.ds.raft.FaultInjector;
 import gr.uop.ds.raft.RaftNode;
 import java.util.concurrent.atomic.AtomicLong;
+
+import gr.uop.ds.raft.admin.dto.ClusterMember;
 import gr.uop.ds.raft.admin.dto.CommandRequest;
 import gr.uop.ds.raft.admin.dto.CommandResult;
 import gr.uop.ds.raft.proto.CommandResponse;
@@ -32,6 +38,10 @@ public class AdminController {
     private final long startedAt = System.currentTimeMillis(); // one value per process
     private final String clientId = "dashboard-" + System.currentTimeMillis(); // one session per process, like the CLI
     private final AtomicLong seq = new AtomicLong(); // Tomcat runs requests in parallel threads: two clicks must never get the same seq
+    // read once at startup, like the node itself: the dashboard asks for it on every reload
+    private final List<ClusterMember> members = ClusterConfig.members().stream()
+            .map(m -> new ClusterMember(m.id(), "http://" + m.host() + ":" + m.httpPort()))
+            .toList();
 
     public AdminController(RaftNode node, FaultInjector faults) {
         this.node = node;
@@ -46,6 +56,11 @@ public class AdminController {
     @GetMapping("/events")
     public EventsResponse events(@RequestParam(defaultValue = "0") long after) {
         return new EventsResponse(startedAt, node.eventsAfter(after));
+    }
+    
+    @GetMapping("/cluster")
+    public List<ClusterMember> cluster() {
+        return members;
     }
 
     @PostMapping("/fault")

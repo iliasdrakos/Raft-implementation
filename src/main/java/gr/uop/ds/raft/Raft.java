@@ -34,7 +34,8 @@ public class Raft {
     public static void main(String[] args) throws Exception {
         Map<String, String> cluster = ClusterConfig.load();        
         String nodeId = args.length > 0 ? args[0] : "node1";
-        int port = ClusterConfig.port(cluster, nodeId);
+        ClusterConfig.Member me = ClusterConfig.member(nodeId);   // our own line of cluster.conf
+        int port = me.grpcPort();
         FaultInjector faults = new FaultInjector();
         RaftNode node = new RaftNode(nodeId, cluster,faults);
         Server server = ServerBuilder.forPort(port)
@@ -45,7 +46,7 @@ public class Raft {
         printHelp();
         node.start();
         if (Boolean.parseBoolean(System.getProperty("raft.http", "true"))) {   // -Draft.http=false: no dashboard API
-            int httpPort = Integer.getInteger("raft.httpPort", 8080 + (port - 50050)); // node1 -> 8081, node2 -> 8082, node3 -> 8083
+            int httpPort = Integer.getInteger("raft.httpPort", me.httpPort()); // node1 -> 8081, node2 -> 8082, node3 -> 8083
             DashboardServer.start(httpPort, node, faults);
             System.out.println("[" + nodeId + "] dashboard API on http://127.0.0.1:" + httpPort + "/status");
         }
@@ -270,14 +271,15 @@ public class Raft {
         }
         sb.append(" election : ").append(s.lastElection()).append('\n');
         sb.append(" peers    :\n");
+        int w = s.peers().stream().mapToInt(p -> p.id().length()).max().orElse(7);   // the longest peer name
         for (NodeStatus.PeerStatus p : s.peers()) {
             String reach = p.up() == null ? "unknown" : (p.up() ? "up" : "DOWN");
             String heard = p.msSinceHeard() < 0 ? "never heard" : "heard " + p.msSinceHeard() + " ms ago";
             if (leader) {
-                sb.append(String.format("   %-7s %-8s matchIndex=%-4d nextIndex=%-4d %s%n",
+                sb.append(String.format("   %-" + w + "s %-8s matchIndex=%-4d nextIndex=%-4d %s%n",
                         p.id(), reach, p.matchIndex(), p.nextIndex(), heard));
             } else {
-                sb.append(String.format("   %-7s %-8s %s%n", p.id(), reach, heard));
+                sb.append(String.format("   %-" + w + "s %-8s %s%n", p.id(), reach, heard));
             }
         }
         sb.append("------------------------------------------------");

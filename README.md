@@ -6,7 +6,7 @@
 **Συνεπιβλέπων:** Ζέστας Ορέστης
 **Τμήμα:** Τμήμα Πληροφορικής και Τηλεπικοινωνιών, Πανεπιστήμιο Πελοποννήσου
 
-Ένα cluster από 3 ή 5 κόμβους (ο αριθμός ρυθμίζεται) συμφωνεί σε μια κοινή σειρά εντολών (`PUT`, `DEL`, `INCR`) με τον αλγόριθμο συναίνεσης Raft. Κάθε κόμβος εφαρμόζει τις εντολές με την ίδια σειρά σε ένα τοπικό key-value store, άρα όλοι καταλήγουν με τα ίδια δεδομένα. Το σύστημα συνεχίζει να λειτουργεί όσο λειτουργεί η πλειοψηφία των κόμβων. Οι αναγνώσεις (`GET`) είναι **linearizable**: ένας client δεν βλέπει ποτέ παλιά τιμή, ακόμα και όταν πέφτει ο leader ή χάνονται μηνύματα. Αυτό ελέγχεται με δικό μας client που καταγράφει ιστορικό και με checker linearizability.
+Ένα cluster από κόμβους που ορίζονται σε ένα αρχείο (`cluster.conf`: όνομα, host και θύρες κάθε κόμβου, π.χ. 3, 5 ή 7 κόμβοι) συμφωνεί σε μια κοινή σειρά εντολών (`PUT`, `DEL`, `INCR`) με τον αλγόριθμο συναίνεσης Raft. Κάθε κόμβος εφαρμόζει τις εντολές με την ίδια σειρά σε ένα τοπικό key-value store, άρα όλοι καταλήγουν με τα ίδια δεδομένα. Το σύστημα συνεχίζει να λειτουργεί όσο λειτουργεί η πλειοψηφία των κόμβων. Οι αναγνώσεις (`GET`) είναι **linearizable**: ένας client δεν βλέπει ποτέ παλιά τιμή, ακόμα και όταν πέφτει ο leader ή χάνονται μηνύματα. Αυτό ελέγχεται με δικό μας client που καταγράφει ιστορικό και με checker linearizability.
 
 ---
 
@@ -33,7 +33,8 @@
 | **Checker linearizability** (`LinearizabilityChecker`) | Ολοκληρώθηκε |
 | Fault injection από το terminal (`FAULT isolate / drop / delay / noreply`, `CRASH`) | Ολοκληρώθηκε |
 | **Dashboard** στον browser (Spring Boot): κόμβοι, μηνύματα, timeline, εντολές και σφάλματα με κλικ | Ολοκληρώθηκε |
-| Ρυθμιζόμενο cluster (`-Draft.nodes=N` ή `-Draft.cluster=...`), πειράματα με 5 κόμβους | Ολοκληρώθηκε |
+| Ρυθμιζόμενο cluster από αρχείο (`cluster.conf`: δικά σου ονόματα, hosts και θύρες), πειράματα με 5 κόμβους | Ολοκληρώθηκε |
+| Όλο το cluster από **ένα** terminal (`cluster.sh`): build, εκκίνηση, εντολές, logs ανά κόμβο | Ολοκληρώθηκε |
 | Ζεστά gRPC channels: ένας κόμβος που κάνει restart φαίνεται στους άλλους μέσα σε 1 s | Ολοκληρώθηκε |
 | Docker Compose και σφάλματα ανά σύνδεση (διαμέριση δικτύου) | Επόμενο |
 | Integration tests, CRC στο `log.bin` | Προγραμματισμένο |
@@ -106,14 +107,14 @@
 
 ## Dashboard
 
-Κάθε κόμβος ανοίγει έναν μικρό HTTP server (Spring Boot) δίπλα στον gRPC server. Η σελίδα `http://127.0.0.1:8081/dashboard.html` ρωτά όλους τους κόμβους κάθε 400 ms και δείχνει:
+Κάθε κόμβος ανοίγει έναν μικρό HTTP server (Spring Boot) δίπλα στον gRPC server, στη θύρα HTTP της γραμμής του στο `cluster.conf`. Η σελίδα `http://127.0.0.1:8081/dashboard.html` (από οποιονδήποτε κόμβο) ρωτά τον κόμβο ποια είναι τα μέλη του cluster (`GET /cluster`), μετά ρωτά όλους τους κόμβους κάθε 400 ms και δείχνει:
 
 - τους κόμβους με τον ρόλο, το term, το log και το commit τους, και τα μηνύματα ανάμεσά τους (με επιλογή αργής κίνησης, μόνο στην οθόνη)·
 - για τον επιλεγμένο κόμβο: ψήφο, τελευταία εκλογή και τι ξέρει για κάθε peer·
 - **Timeline** με τα γεγονότα όλων των κόμβων σε μία σειρά, και **Terminal** για εντολές (`PUT x 5`, `GET x`, ...)·
 - σφάλματα με δεξί κλικ σε κόμβο: `Isolate`, `Drop %`, `Delay`, `NoReply`, `Off`, `Crash`.
 
-API ανά κόμβο: `GET /status`, `GET /events?after=N`, `POST /fault`, `POST /command`, `POST /crash`.
+API ανά κόμβο: `GET /status`, `GET /events?after=N`, `GET /cluster`, `POST /fault`, `POST /command`, `POST /crash`.
 
 ---
 
@@ -129,10 +130,12 @@ API ανά κόμβο: `GET /status`, `GET /events?after=N`, `POST /fault`, `POS
 ```
 raft-kv/
 ├── pom.xml
+├── cluster.conf                         τα μέλη του cluster: όνομα, host, θύρα gRPC, θύρα HTTP
+├── cluster.sh                           όλο το cluster από ένα terminal (build, start, stop, εντολές, logs)
 ├── src/main/proto/raft.proto            το συμβόλαιο: μηνύματα και RPC (κόμβοι και clients)
 ├── src/main/java/gr/uop/ds/raft/
 │   ├── Raft.java                        main: ξεκινάει gRPC server + κόμβο, διαβάζει εντολές από το terminal
-│   ├── ClusterConfig.java               τα μέλη του cluster (-Draft.nodes / -Draft.cluster)
+│   ├── ClusterConfig.java               διαβάζει το cluster.conf (ή -Draft.nodes / -Draft.cluster) και ελέγχει τα λάθη του
 │   ├── RaftServiceImpl.java             δέχεται τα RPC και τα προωθεί στον RaftNode
 │   ├── RaftNode.java                    ο αλγόριθμος: εκλογές, Pre-Vote, CheckQuorum, replication, commit, ReadIndex
 │   ├── RaftLog.java                     το log και οι κανόνες του (consistency check, συγκρούσεις)
@@ -147,51 +150,100 @@ raft-kv/
 │   ├── LinearizabilityChecker.java      checker linearizability (Wing & Gong + Lowe)
 │   └── admin/                           HTTP API του dashboard (DashboardServer, AdminController, dto/)
 ├── src/main/resources/static/dashboard.html   η σελίδα του dashboard
-├── src/test/java/gr/uop/ds/raft/
-│   ├── RaftLogTest.java                 14 tests
-│   ├── KvStoreTest.java                 6 tests
-│   └── LogStorageTest.java              3 tests
+└── src/test/java/gr/uop/ds/raft/
+    ├── RaftLogTest.java                 14 tests
+    ├── KvStoreTest.java                 6 tests
+    └── LogStorageTest.java              3 tests
 ```
 
-Κάθε κόμβος κρατά την κατάστασή του στο `data/<nodeId>/` (`state.txt`, `log.bin`). Για καθαρή εκκίνηση: `rm -rf data`.
+Κάθε κόμβος κρατά την κατάστασή του στο `data/<όνομα>/` (`state.txt`, `log.bin`). Για καθαρή εκκίνηση: `./cluster.sh clean` (σβήνει `data/` και `logs/`).
 
 ---
 
 ## Εκτέλεση
 
-**Build και tests:**
+Χρειάζονται **Java 21** και **Maven**. Το `cluster.sh` θέλει bash (Linux ή macOS).
 
-```bash
-mvn compile
-mvn test
+### 1. Ποιοι κόμβοι: `cluster.conf`
+
+Οι κόμβοι **δεν** είναι σταθεροί στον κώδικα. Ορίζονται στο `cluster.conf`, μία γραμμή ανά κόμβο: όνομα, host, θύρα gRPC (επικοινωνία κόμβων και clients), θύρα HTTP (dashboard).
+
+```
+# name      host        gRPC    HTTP
+tripoli     127.0.0.1   50051   8081
+nafplio     127.0.0.1   50052   8082
+kalamata    127.0.0.1   50053   8083
+sparti      127.0.0.1   50054   8084
+korinthos   127.0.0.1   50055   8085
 ```
 
-**Cluster 3 κόμβων:** τρία ξεχωριστά terminals.
+Για να αλλάξεις το cluster αλλάζεις μόνο αυτό το αρχείο. Για 3 κόμβους κρατάς 3 γραμμές, για 7 προσθέτεις 2. Τα ονόματα και οι θύρες είναι όποια θέλεις. Κανόνες:
+
+- Ακριβώς 4 στήλες ανά γραμμή. Ό,τι ακολουθεί το `#` είναι σχόλιο, και οι κενές γραμμές αγνοούνται.
+- Τα ονόματα είναι μοναδικά, και κάθε `host:θύρα` (gRPC ή HTTP) εμφανίζεται μία φορά. Στο ίδιο μηχάνημα οι θύρες πρέπει να διαφέρουν.
+- Ένα λάθος σταματά τον κόμβο στην εκκίνηση, με τη γραμμή που φταίει, π.χ. `cluster.conf:4: duplicate name "sparti"`.
+- **Όλοι** οι κόμβοι και ο client διαβάζουν το **ίδιο** αρχείο. Με διαφορετικά αρχεία, κάθε κόμβος μετράει άλλη πλειοψηφία, και μπορούν να βγουν δύο leaders στο ίδιο term.
+
+Μπορείς να έχεις και περισσότερα αρχεία, π.χ. `cluster3.conf` και `cluster7.conf`, και να διαλέγεις με `CONF=cluster7.conf ./cluster.sh start`.
+
+### 2. Εκτέλεση με το `cluster.sh`
+
+Το `cluster.sh` κάνει για το project ό,τι ένα `Makefile` για ένα πρόγραμμα σε C: μία εντολή για κάθε δουλειά. Η πρώτη φορά θέλει `chmod +x cluster.sh`.
+
+| Εντολή | Τι κάνει |
+|---|---|
+| `./cluster.sh build` | Μόνο compile (`mvn compile` και η λίστα με τα jars). Δεν ξεκινά κόμβους. |
+| `./cluster.sh start` | Build, εκκίνηση **όλων** των κόμβων του `cluster.conf`, αναμονή μέχρι να απαντήσουν όλοι, και μετά μένει ανοιχτό για εντολές (πίνακας παρακάτω) |
+| `./cluster.sh status` | Ποιοι κόμβοι τρέχουν, με PID και διεύθυνση |
+| `./cluster.sh stop [όνομα]` | Κανονικός τερματισμός όλων ή ενός κόμβου (όχι crash) |
+| `./cluster.sh start-node <όνομα>` | Ξεκινά ξανά έναν κόμβο, π.χ. μετά από `Crash` στο dashboard |
+| `./cluster.sh cmd <όνομα> ΕΝΤΟΛΗ` | Στέλνει μια εντολή σε έναν κόμβο και δείχνει το log του (Ctrl+C σταματά μόνο την προβολή) |
+| `./cluster.sh logs [όνομα]` | Παρακολούθηση των logs όλων ή ενός κόμβου |
+| `./cluster.sh clean` | Σταματά τους κόμβους και σβήνει `data/` και `logs/`: εντελώς νέο cluster |
+| `./cluster.sh` | Βοήθεια |
+
+Οι `status`, `stop`, `start-node`, `cmd` και `logs` δίνονται από **δεύτερο** terminal, ενώ το πρώτο τρέχει το `start`.
+
+Μετά το `./cluster.sh start`, στο ίδιο terminal:
+
+| Πληκτρολογείς | Τι γίνεται |
+|---|---|
+| `<όνομα> ΕΝΤΟΛΗ` | Η εντολή πάει στον κόμβο, σαν να γράφτηκε στο δικό του terminal, π.χ. `tripoli STATUS`, `sparti BENCH 500`, `nafplio CRASH` |
+| `start <όνομα>` / `stop <όνομα>` | Εκκίνηση / κανονικός τερματισμός ενός κόμβου |
+| `status` | Ποιοι κόμβοι τρέχουν |
+| `quit` (ή Ctrl+C, Ctrl+D) | Σταματά όλους τους κόμβους |
+
+**Logs:** η έξοδος κάθε κόμβου περνά από `tee`. Φαίνεται στο terminal (κάθε γραμμή ξεκινά με `[όνομα]`) και γράφεται **ταυτόχρονα** στο `logs/<όνομα>.log`. Σε κάθε εκκίνηση το αρχείο συνεχίζει (δεν σβήνεται) με μια γραμμή `===== <ώρα> start <όνομα> =====`.
+
+**Μνήμη:** κάθε κόμβος είναι ξεχωριστή JVM. Το script βάζει όριο `-Xmx256m -XX:+UseSerialGC`. Χωρίς όριο, με 5 JVM στο ίδιο μηχάνημα η RAM γεμίζει, το σύστημα πάει σε swap και οι κόμβοι αρχίζουν να μοιάζουν νεκροί ο ένας στον άλλον.
+
+**Επιπλέον ρυθμίσεις** (περνούν σε όλους τους κόμβους):
 
 ```bash
-mvn -q exec:java "-Dexec.mainClass=gr.uop.ds.raft.Raft" "-Dexec.args=node1" "-Draft.heartbeat=100"
-mvn -q exec:java "-Dexec.mainClass=gr.uop.ds.raft.Raft" "-Dexec.args=node2" "-Draft.heartbeat=100"
-mvn -q exec:java "-Dexec.mainClass=gr.uop.ds.raft.Raft" "-Dexec.args=node3" "-Draft.heartbeat=100"
+RAFT_OPTS="-Draft.heartbeat=100 -Draft.checkQuorum=false" ./cluster.sh start   # διακόπτες (βλ. παρακάτω)
+JAVA_OPTS="-Xmx384m -XX:+UseSerialGC" ./cluster.sh start                       # μνήμη ανά κόμβο
+CONF=cluster7.conf ./cluster.sh start                                          # άλλο αρχείο κόμβων
 ```
 
-Για να κρατήσεις τα logs σε αρχείο:  (Προαιρετικό αλλά βοηθητικό)
-1. Πρόσθεσε έναν φάκελο στο project ονόματι 'logs' (mkdir logs μέσα στο φάκελο του Project)
-2. πρόσθεσε `"-Draft.color=false" 2>&1 | tee logs/node1-log.log` δεξιά στην εντολή που φαίνεται παραπάνω
-3. Όταν ξαναξεκινάς έναν κόμβο, γράψε `tee -a` (συνέχεια στο ίδιο αρχείο) ή άλλο όνομα αρχείου, αλλιώς το παλιό log σβήνεται.
+Το default του `RAFT_OPTS` είναι `-Draft.heartbeat=100`. Αν το αλλάξεις, ξαναβάλε το heartbeat μέσα.
 
-**Cluster 5 κόμβων:** πέντε terminals, το ίδιο με `"-Draft.nodes=5"` και `node1` έως `node5`. Με 5 JVM στο ίδιο μηχάνημα βάλε όριο μνήμης, αλλιώς η RAM γεμίζει και οι κόμβοι αρχίζουν να μοιάζουν νεκροί ο ένας στον άλλον:
+**Dashboard:** `http://127.0.0.1:8081/dashboard.html`, ή η θύρα HTTP οποιουδήποτε κόμβου. Το `start` τυπώνει τη διεύθυνση όταν απαντήσουν όλοι.
+
+### 3. Χωρίς το script (ένας κόμβος ανά terminal)
+
+Για debugging, ή όπου δεν υπάρχει bash. Ένα terminal ανά γραμμή του `cluster.conf`, με το όνομα του κόμβου στο `exec.args`:
 
 ```bash
-MAVEN_OPTS="-Xmx256m -XX:+UseSerialGC" mvn -q exec:java "-Dexec.mainClass=gr.uop.ds.raft.Raft" "-Dexec.args=node1" "-Draft.nodes=5" "-Draft.heartbeat=100"
+MAVEN_OPTS="-Xmx256m -XX:+UseSerialGC" mvn -q exec:java "-Dexec.mainClass=gr.uop.ds.raft.Raft" "-Dexec.args=tripoli" "-Draft.config=cluster.conf" "-Draft.heartbeat=100"
 ```
 
-Με `exec:java` ο κόμβος τρέχει μέσα στο JVM του Maven, γι' αυτό οι ρυθμίσεις μνήμης μπαίνουν στο `MAVEN_OPTS` και όχι στα `-D...`. Ξεκίνα πειράματα αφού **όλοι** οι κόμβοι τυπώσουν `dashboard API on ...`.
+Με `exec:java` ο κόμβος τρέχει μέσα στη JVM του Maven, γι' αυτό η μνήμη μπαίνει στο `MAVEN_OPTS` και όχι στα `-D...`. Για log σε αρχείο, πρόσθεσε στο τέλος `"-Draft.color=false" 2>&1 | tee -a logs/tripoli.log`. Ξεκίνα πειράματα αφού **όλοι** οι κόμβοι τυπώσουν `dashboard API on ...`.
 
-**Dashboard:** άνοιξε `http://127.0.0.1:8081/dashboard.html` (από οποιονδήποτε κόμβο: node2 → 8082 κ.λπ.).
+**Tests:** `mvn test`
 
 ### Διακόπτες
 
-Κάθε μηχανισμός μπορεί να κλείσει, ώστε να φαίνεται στα πειράματα τι ακριβώς προσφέρει. Οι διακόπτες δίνονται στην εκκίνηση με `-D...`, π.χ. `"-Draft.checkQuorum=false"`. Η γραμμή `timing:` στην αρχή του log δείχνει τι ισχύει, π.χ.:
+Κάθε μηχανισμός μπορεί να κλείσει, ώστε να φαίνεται στα πειράματα τι ακριβώς προσφέρει. Οι διακόπτες δίνονται στην εκκίνηση με `-D...`, π.χ. `"-Draft.checkQuorum=false"`. Με το script μπαίνουν στο `RAFT_OPTS`. Η γραμμή `timing:` στην αρχή του log δείχνει τι ισχύει, π.χ.:
 
 ```
 timing: heartbeat=100 ms, election timeout=1500-3000 ms, pre-vote=on, check-quorum=on, read-index=on, unsafe-reads=false
@@ -219,10 +271,11 @@ timing: heartbeat=100 ms, election timeout=1500-3000 ms, pre-vote=on, check-quor
 
 | Διακόπτης | Default | Τι ορίζει |
 |---|---|---|
-| `raft.nodes` | `3` | Πλήθος κόμβων: `node1..nodeN` στο `localhost`, θύρες `50051..5005N` |
-| `raft.cluster` | — | Ρητή λίστα, π.χ. `node1=10.0.0.1:50051,node2=10.0.0.2:50051`. Αν δοθεί, αγνοείται το `raft.nodes` |
+| `raft.config` | — | Το αρχείο των κόμβων, π.χ. `cluster.conf` (το `cluster.sh` το δίνει μόνο του). **Ο κανονικός τρόπος.** |
+| `raft.cluster` | — | Χωρίς αρχείο: ρητή λίστα, π.χ. `node1=10.0.0.1:50051,node2=10.0.0.2:50051` |
+| `raft.nodes` | `3` | Χωρίς αρχείο και χωρίς λίστα: `node1..nodeN` στο `localhost`, θύρες `50051..5005N` |
 | `raft.http` | `true` | Με `false` δεν ξεκινά το HTTP API (ούτε το dashboard) |
-| `raft.httpPort` | `8080 + (gRPC θύρα − 50050)` | Θύρα του HTTP API: node1 → 8081, node2 → 8082, ... |
+| `raft.httpPort` | 4η στήλη του `cluster.conf` | Αλλάζει τη θύρα HTTP ενός κόμβου. Χωρίς αρχείο: `8080 + (gRPC θύρα − 50050)` |
 
 Όλοι οι κόμβοι πρέπει να ξεκινούν με την **ίδια** λίστα μελών. Με διαφορετική λίστα, κάθε κόμβος μετράει άλλη πλειοψηφία.
 
@@ -249,7 +302,7 @@ timing: heartbeat=100 ms, election timeout=1500-3000 ms, pre-vote=on, check-quor
 | `unsafeReads=true` | defaults | Τοπική ανάγνωση μόνο στον leader | linearizable όσο ο leader είναι σταθερός, άρα **δεν** αρκεί ως αρνητικό τεστ |
 | `unsafeReads=true` | `readAnyNode=true` | **Αρνητικό τεστ** | **VIOLATION** |
 
-**Εντολές στο terminal κάθε κόμβου:**
+**Εντολές στο terminal κάθε κόμβου** (με το `cluster.sh`: `<όνομα> ΕΝΤΟΛΗ`, π.χ. `tripoli PUT x 5`):
 
 | Εντολή | Τι κάνει |
 |---|---|
@@ -275,13 +328,13 @@ timing: heartbeat=100 ms, election timeout=1500-3000 ms, pre-vote=on, check-quor
 
 ```bash
 # 5 clients, 30 s, κλειδιά k0..k2, ιστορικό στο logs/history.csv
-mvn -q exec:java "-Dexec.mainClass=gr.uop.ds.raft.RaftClient" "-Dexec.args=5 30 3 logs/history.csv"
+mvn -q exec:java "-Dexec.mainClass=gr.uop.ds.raft.RaftClient" "-Dexec.args=5 30 3 logs/history.csv" "-Draft.config=cluster.conf"
 
 # έλεγχος του ιστορικού (exit code 0 = linearizable, 1 = παραβίαση)
 java -cp target/classes gr.uop.ds.raft.LinearizabilityChecker logs/history.csv
 ```
 
-Με `"-Dclient.readAnyNode=true"` κάθε GET πηγαίνει σε τυχαίο κόμβο και όχι στον leader. Όταν οι κόμβοι τρέχουν με `-Draft.unsafeReads=true`, αυτό είναι το αρνητικό τεστ, όπου ο checker πρέπει να βρει παραβιάσεις. Κατά τη διάρκεια του run μπορείς να δώσεις `CRASH` ή `FAULT ...` στα terminals των κόμβων.
+Με `"-Dclient.readAnyNode=true"` κάθε GET πηγαίνει σε τυχαίο κόμβο και όχι στον leader. Όταν οι κόμβοι τρέχουν με `-Draft.unsafeReads=true`, αυτό είναι το αρνητικό τεστ, όπου ο checker πρέπει να βρει παραβιάσεις. Ο client διαβάζει το **ίδιο** `cluster.conf` με τους κόμβους. Κατά τη διάρκεια του run μπορείς να ρίχνεις σφάλματα από το terminal του `cluster.sh` (π.χ. `tripoli CRASH`, `nafplio FAULT isolate 5`) ή από το dashboard.
 
 ---
 
@@ -289,7 +342,8 @@ java -cp target/classes gr.uop.ds.raft.LinearizabilityChecker logs/history.csv
 
 - Τα μέλη του cluster ορίζονται στην εκκίνηση και δεν αλλάζουν όσο τρέχει (δεν υλοποιείται αλλαγή μελών).
 - Τα πειράματα τρέχουν όλους τους κόμβους στο ίδιο μηχάνημα: μνήμη και CPU είναι κοινές, και ένας νεκρός κόμβος απαντά αμέσως «connection refused».
-- Το dashboard έχει τη λίστα κόμβων μέσα στο `dashboard.html` (`NODES`): για 5 κόμβους προστίθενται εκεί οι node4 και node5.
+- Το HTTP API ακούει μόνο στο `127.0.0.1`, επίτηδες, γιατί από εκεί γίνονται `FAULT` και `CRASH`. Άρα το dashboard ανοίγει μόνο από τον ίδιο υπολογιστή.
+- Το `cluster.sh` θέλει bash, `setsid` και `mkfifo` (Linux, macOS). Στα Windows οι κόμβοι ξεκινούν με την εκτέλεση χωρίς script.
 - Η πρώτη εκλογή μετά από restart ενός κόμβου είναι ~100 ms πιο αργή (ο κώδικας του gRPC τρέχει για πρώτη φορά στο JVM).
 - Δεν υπάρχουν snapshots / log compaction: το `log.bin` μεγαλώνει συνέχεια και ξαναγράφεται ολόκληρο στον δίσκο.
 - Το `log.bin` δεν έχει checksum (CRC), άρα μια μισογραμμένη εγγραφή δεν ανιχνεύεται.
@@ -298,8 +352,8 @@ java -cp target/classes gr.uop.ds.raft.LinearizabilityChecker logs/history.csv
 
 ## Επόμενα βήματα
 
-1. Σφάλματα ανά σύνδεση (π.χ. διαμέριση {1,2} | {3,4,5}) και Docker Compose 3 και 5 κόμβων.
-2. Το dashboard να παίρνει τη λίστα κόμβων από τον ίδιο τον κόμβο, αντί για το `dashboard.html`.
+1. Docker Compose: κάθε κόμβος σε δικό του container, με `cluster.conf` που έχει ως host το όνομα κάθε υπηρεσίας.
+2. Σφάλματα ανά σύνδεση (π.χ. διαμέριση {1,2} | {3,4,5}).
 3. Integration tests (πτώση leader, διαμέριση, restart) και CRC στο `log.bin`.
 4. Snapshots και log compaction.
 5. Benchmarks με 3/5/7 κόμβους και αυξανόμενο φόρτο, Toxiproxy στο Docker.

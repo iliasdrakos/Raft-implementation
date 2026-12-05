@@ -110,7 +110,7 @@ public class RaftClient {
         client.printSummary(seconds);
     }
 
-    /** One client: its own session, one operation at a time, until the time is up. */
+    /** its own session, one operation at a time, until the time is up. */
     private void runClient(int id, int keys, long endAt) {
         String clientId = "c" + id + "-" + System.currentTimeMillis(); // a new session for every run
         Random rnd = new Random();

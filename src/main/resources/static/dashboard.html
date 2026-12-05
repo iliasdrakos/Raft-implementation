@@ -14,21 +14,51 @@
   .mono { font-family: Consolas, "Cascadia Code", monospace; }
 
   /* layout: like VS Code */
+  /* the three parts around the cluster can be hidden and resized; the sizes are CSS variables */
   #app { display: grid; height: 100%;
-         grid-template-columns: 48px 230px 1fr 300px;
-         grid-template-rows: 28px 1fr var(--panel-h, 230px) 22px;
+         --side-w: 230px; --details-w: 300px; --panel-h: 230px;
+         grid-template-columns: 48px var(--side-w) minmax(0, 1fr) var(--details-w);
+         grid-template-rows: 28px minmax(0, 1fr) min(var(--panel-h), 70vh) 22px;
          grid-template-areas: "title title title title" "act side main details" "act side panel panel" "status status status status"; }
-  #app.no-side { grid-template-columns: 48px 0 1fr 300px; }
-  #app.no-panel { grid-template-rows: 28px 1fr 0 22px; }
-  #title { grid-area: title; background: var(--bar); display: flex; align-items: center; padding: 0 12px; gap: 16px; }
+  #app.no-side { grid-template-columns: 48px 0 minmax(0, 1fr) var(--details-w); }
+  #app.no-details { grid-template-columns: 48px var(--side-w) minmax(0, 1fr) 0; }
+  #app.no-side.no-details { grid-template-columns: 48px 0 minmax(0, 1fr) 0; }
+  #app.no-panel { grid-template-rows: 28px minmax(0, 1fr) 0 22px; }
+  #app.no-side #side, #app.no-details #details, #app.no-panel #panel { display: none; }
+  #title { grid-area: title; background: var(--bar); display: flex; align-items: center; padding: 0 6px 0 12px; gap: 16px; min-width: 0; }
   #title b { color: #fff; }
+  #summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toggles { display: flex; gap: 2px; }
+  .toggles button { width: 26px; height: 22px; background: none; border: 0; border-radius: 3px; color: var(--dim); cursor: pointer; padding: 3px 5px; }
+  .toggles button:hover { background: #45494e; color: #fff; }
+  .toggles button.on { color: #fff; }
+  .toggles svg { width: 16px; height: 16px; display: block; }
+  .toggles svg .fill { fill: currentColor; opacity: .25; }
+  .toggles button.on svg .fill { opacity: 1; }
   #activity { grid-area: act; background: var(--bar); display: flex; flex-direction: column; align-items: center; padding-top: 6px; gap: 4px; }
   #activity button { width: 40px; height: 40px; background: none; border: 0; color: var(--dim); font-size: 20px; cursor: pointer; border-left: 2px solid transparent; }
   #activity button.on { color: #fff; border-left-color: #fff; }
-  #side { grid-area: side; background: var(--panel); border-right: 1px solid var(--border); overflow: auto; }
-  #main { grid-area: main; position: relative; overflow: hidden; }
-  #details { grid-area: details; background: var(--panel); border-left: 1px solid var(--border); overflow: auto; padding: 0 12px 12px; }
-  #panel { grid-area: panel; background: var(--panel); border-top: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  #side { grid-area: side; background: var(--panel); border-right: 1px solid var(--border); position: relative; min-width: 0; }
+  #main { grid-area: main; position: relative; overflow: hidden; min-width: 0; }
+  #details { grid-area: details; background: var(--panel); border-left: 1px solid var(--border); position: relative; min-width: 0;
+             display: flex; flex-direction: column; }
+  .scroll { height: 100%; overflow: auto; }
+  #details-body { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; }
+  .pane-head { display: flex; align-items: center; padding-right: 6px; }
+  .pane-head h3 { flex: 1; }
+  .pane-head button, #hide-panel { background: none; border: 0; color: var(--dim); cursor: pointer; padding: 2px 6px; border-radius: 3px; }
+  .pane-head button:hover, #hide-panel:hover { background: #45494e; color: #fff; }
+  #panel { grid-area: panel; background: var(--panel); border-top: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; position: relative; }
+
+  /* sashes: drag the border of a part to resize it, like VS Code */
+  .sash { position: absolute; z-index: 4; transition: background .1s .1s; }
+  .sash:hover, .sash.drag { background: #007fd4; }
+  .sash.v { top: 0; bottom: 0; width: 4px; cursor: ew-resize; }
+  .sash.h { left: 0; right: 0; height: 4px; top: -2px; cursor: ns-resize; }
+  #sash-side { right: 0; }
+  #sash-details { left: 0; }
+  body.dragging { user-select: none; }
+  body.dragging .node-g { transition: none; }
   #status { grid-area: status; background: #007acc; color: #fff; display: flex; align-items: center; gap: 18px; padding: 0 10px; font-size: 12px; }
   #status.trouble { background: #a1260d; }
   h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); margin: 12px 12px 6px; }
@@ -49,6 +79,8 @@
   .node-g { cursor: pointer; transition: transform .7s ease; }
   .node-g circle { stroke-width: 3; }
   .node-g text { text-anchor: middle; fill: var(--text); pointer-events: none; }
+  /* the line next to a node gets a dark outline, so it stays readable over lines and dots */
+  .node-g text.label { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
   .edge { stroke: #4b4b4b; stroke-width: 2; }
   .edge.silent { stroke: var(--down); stroke-dasharray: 6 5; }
   .edge.oneway { stroke: #d19a66; stroke-dasharray: 2 5; }
@@ -61,7 +93,9 @@
   #menu .sep { border-top: 1px solid #454545; margin: 4px 0; padding: 0; cursor: default; }
   #menu .title { color: var(--dim); font-size: 11px; cursor: default; }
   #menu .title:hover { background: none; }
-  .legend { position: absolute; left: 12px; bottom: 8px; color: var(--dim); font-size: 11px; }
+  .legend { position: absolute; left: 12px; right: 12px; bottom: 8px; color: var(--dim); font-size: 11px; }
+  #main.compact .legend { display: none; }
+  #main.compact .speed .label { display: none; }
   .speed { position: absolute; right: 12px; top: 8px; color: var(--dim); font-size: 11px; display: flex; align-items: center; gap: 4px; }
   .speed button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 3px;
                   padding: 1px 7px; font-size: 11px; cursor: pointer; }
@@ -95,7 +129,19 @@
   #tl-filters { padding-bottom: 6px; border-bottom: 1px solid var(--border); }
   #tl-filters label { margin-right: 6px; cursor: pointer; }
   #tl-rows { flex: 1; overflow: auto; padding-top: 4px; }
-  .tl { display: grid; grid-template-columns: 95px 60px 58px 36px 1fr; gap: 8px; padding: 1px 0; }
+  .tl { display: grid; grid-template-columns: 95px var(--tl-node, 60px) 58px 36px minmax(0, 1fr); gap: 8px; padding: 1px 0; }
+  #tabs { overflow-x: auto; }
+
+  /* narrow screens: the side bar and the details float over the cluster, one at a time */
+  @media (max-width: 900px) {
+    #app, #app.no-side, #app.no-details, #app.no-side.no-details { grid-template-columns: 40px 0 minmax(0, 1fr) 0; }
+    #activity button { width: 36px; }
+    #side, #details { position: fixed; top: 28px; bottom: 22px; z-index: 6; }
+    #side { left: 40px; width: min(var(--side-w), calc(100vw - 52px)); box-shadow: 4px 0 14px rgba(0,0,0,.5); }
+    #details { right: 0; width: min(var(--details-w), calc(100vw - 52px)); box-shadow: -4px 0 14px rgba(0,0,0,.5); }
+    .sash.v { display: none; }
+    .tl { grid-template-columns: 80px var(--tl-node, 48px) 50px 30px minmax(0, 1fr); gap: 5px; }
+  }
   .tl.gap { display: block; color: var(--leader); padding: 3px 0; }
   .k-STATE { color: #e5c07b; } .k-ELECT { color: #c678dd; } .k-VOTE { color: #56b6c2; }
   .k-PEER { color: #d19a66; } .k-ERROR { color: #f14c4c; }
@@ -104,16 +150,22 @@
 </head>
 <body>
 <div id="app">
-  <div id="title"><b>Raft KV</b><span id="summary" class="mono">connecting…</span></div>
+  <div id="title"><b>Raft KV</b><span id="summary" class="mono">connecting…</span>
+    <span class="toggles">
+      <button id="tg-side" title="Side bar (Ctrl+B)"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor"/><rect class="fill" x="2" y="3" width="4" height="10"/></svg></button>
+      <button id="tg-panel" title="Panel: terminal, timeline, output (Ctrl+J or Ctrl+`)"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor"/><rect class="fill" x="2" y="9" width="12" height="4"/></svg></button>
+      <button id="tg-details" title="Node details (Ctrl+Alt+B)"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor"/><rect class="fill" x="10" y="3" width="4" height="10"/></svg></button>
+    </span>
+  </div>
 
   <div id="activity">
     <button id="act-nodes" class="on" title="Available nodes">▣</button>
     <button id="act-presets" title="Presets">⚡</button>
   </div>
 
-  <div id="side">
+  <div id="side"><div class="scroll">
     <div id="view-nodes">
-      <h3>Available nodes</h3>
+      <h3 id="nodes-title">Available nodes</h3>
       <div id="node-list"></div>
       <p class="hint">Click a node for details, right click for faults.</p>
     </div>
@@ -125,11 +177,11 @@
       <button class="preset" data-preset="heal">✚ Heal all (faults off)</button>
       <p class="hint">A preset finds the leader at the moment you click it.</p>
     </div>
-  </div>
+  </div><div class="sash v" id="sash-side"></div></div>
 
   <div id="main"><svg id="cluster" viewBox="0 0 700 420"></svg>
     <div class="speed" title="Only the drawing gets slower. The cluster keeps its real timing.">
-      dots (screen only):
+      <span class="label">dots (screen only):</span>
       <button data-slow="1">1×</button><button data-slow="2">½×</button>
       <button data-slow="5">⅕×</button><button data-slow="10">⅒×</button>
     </div>
@@ -139,15 +191,18 @@
   </div>
   <div id="menu"></div>
 
-  <div id="details"><h3>Node</h3><p class="hint">Click a node.</p></div>
+  <div id="details"><div class="sash v" id="sash-details"></div>
+    <div class="pane-head"><h3>Node</h3><button id="close-details" title="Hide (Ctrl+Alt+B)">✕</button></div>
+    <div id="details-body"><p class="hint">Click a node.</p></div>
+  </div>
 
-  <div id="panel">
+  <div id="panel"><div class="sash h" id="sash-panel"></div>
     <div id="tabs">
       <button data-tab="terminal" class="on">Terminal</button>
       <button data-tab="timeline">Timeline</button>
       <button data-tab="output">Output</button>
       <span class="spacer"></span>
-      <button id="hide-panel" title="Hide the panel">✕</button>
+      <button id="hide-panel" title="Hide the panel (Ctrl+J)">✕</button>
     </div>
     <div id="terminal" class="tab on">
       <div id="term-out" class="mono"></div>
@@ -173,23 +228,18 @@
 </div>
 
 <script>
-// ---------- configuration ----------
-const NODES = [
-  { id: 'node1', url: 'http://127.0.0.1:8081' },
-  { id: 'node2', url: 'http://127.0.0.1:8082' },
-  { id: 'node3', url: 'http://127.0.0.1:8083' },
-  { id: 'node4', url: 'http://127.0.0.1:8084' },
-  { id: 'node5', url: 'http://127.0.0.1:8085' },
-];
+// configuration
+// The nodes are found at start-up (discover() method), so the page works for any number of nodes.
+let NODES = [];
 const POLL_MS = 400;     // how often we ask every node for /status
 const TIMEOUT_MS = 800;  // a node that does not answer in time counts as unreachable
 
-// ---------- state ----------
+// state
 // view[id] = { reachable, status (NodeStatus), faults, startedAt } as the node itself reported it
 const view = {};
 let selected = null;
 
-// ---------- talking to the nodes (the HTTP adapter of each node) ----------
+// talking to the nodes by springboot end points
 async function getJson(url) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
@@ -222,16 +272,18 @@ async function poll() {
   sendDots(flows);
 }
 
-// ---------- timeline: the events of all nodes, merged by time ----------
+// the events of all nodes, merged by time
 // Every node keeps its last 500 timeline events (GET /events?after=N). We keep one cursor per node.
-// Two traps: (1) a node restarts -> its numbers start again from 1 (we see it from startedAt);
-// (2) we were away too long -> the node already dropped some events (the first new seq is not cursor + 1).
+// Two traps: (1) a node restarts -> its numbers start again from 1;
+// (2) we were away too long -> the node already dropped some events.
 const KINDS = ['STATE', 'ELECT', 'VOTE', 'PEER', 'ERROR'];
-const NODE_COLORS = ['#61afef', '#98c379', '#e06c75', '#d19a66', '#56b6c2'];
+const NODE_COLORS = ['#61afef', '#98c379', '#e06c75', '#d19a66', '#56b6c2', '#c678dd', '#e5c07b', '#be5046', '#7ec8e3'];
+// after the fixed colours, spread the hue around the circle, so every node keeps its own colour
+const nodeColor = i => NODE_COLORS[i] || `hsl(${(i * 67) % 360} 60% 65%)`;
 const cursor = {}, evStart = {}, restartPending = {};
 const timeline = [];                 // { timeMs, node, kind, term, role, time, message } or { gap: text }
 const MAX_TIMELINE = 1500;
-const tlShow = { nodes: new Set(NODES.map(n => n.id)), kinds: new Set(KINDS) };
+const tlShow = { nodes: new Set(), kinds: new Set(KINDS) };   // the nodes are added in init()
 
 async function pollEvents() {
   let added = false;
@@ -270,7 +322,7 @@ async function pollEvents() {
 function drawTimeline() {
   const box = document.getElementById('tl-rows');
   const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 5;
-  const color = id => NODE_COLORS[NODES.findIndex(n => n.id === id) % NODE_COLORS.length];
+  const color = id => nodeColor(NODES.findIndex(n => n.id === id));
   box.innerHTML = timeline
     .filter(e => e.gap || (tlShow.nodes.has(e.node) && tlShow.kinds.has(e.kind)))
     .map(e => e.gap ? `<div class="tl gap">${e.gap}</div>`
@@ -291,16 +343,15 @@ function filterBoxes(containerId, values, set) {
     box.appendChild(l);
   }
 }
-filterBoxes('tl-nodes', NODES.map(n => n.id), tlShow.nodes);
 filterBoxes('tl-kinds', KINDS, tlShow.kinds);
 document.getElementById('tl-clear').onclick = () => { timeline.length = 0; drawTimeline(); };
 
-// ---------- what the page believes about the cluster ----------
-// A node is alive if it answers US (not because another node says so).
+// what the page believes about the cluster
+// A node is alive if it answers us (not because another node says so).
 function isIsolated(v) { return v && v.reachable && v.faults && v.faults.startsWith('ISOLATED'); }
 
-// The leader: among the reachable, non-isolated nodes that say LEADER, the one with the highest term.
-// A node that still says LEADER in an older term is a stale leader: it is shown, but not in the centre.
+// among the reachable, non-isolated nodes that say LEADER, the one with the highest term.
+// A node that still says LEADER in an older term is a stale leader it is shown, but not in the centre.
 function currentLeader() {
   let best = null;
   for (const n of NODES) {
@@ -317,8 +368,8 @@ function roleColor(v) {
   return { LEADER: 'var(--leader)', CANDIDATE: 'var(--candidate)' }[v.status.role] || 'var(--follower)';
 }
 
-// ---------- message traffic ----------
-// Every node counts the messages that REACHED it from each peer (status.peers[].received).
+// message traffic
+// Every node counts the messages that reached it from each peer (status.peers[].received).
 // The difference between two polls = how many messages went from that peer to that node.
 const lastCount = {};   // "from>to" -> received counter at the previous poll
 const lastSeen = {};    // "from>to" -> time (ms) we last saw at least one new message on that direction
@@ -345,21 +396,21 @@ function traffic() {
 function quietFor(from, to) { const t = lastSeen[from + '>' + to]; return t === undefined ? Infinity : Date.now() - t; }
 
 const DOT_COLORS = { LEADER: '#e5c07b', FOLLOWER: '#61afef', CANDIDATE: '#c678dd' };
-// Slow motion for the drawing only: a dot takes SLOW times longer to cross the line.
-// The real messages are not delayed; the edge colours (one way, silent) stay real time.
+// a dot takes (SLOW variable) times longer to cross the line.
+// The real messages are not delayed; the edge colors stay real time.
 let SLOW = 1;
 try { SLOW = Number(localStorage.getItem('raft.slow')) || 1; } catch (e) { /* no storage: keep 1 */ }
 
 // At most 3 dots per direction are on a line at the same time, at any speed. Messages that arrive while
 // the line is "full" wait in pending and leave with the next dot, which then shows how many it carries.
-const DOTS_ON_LINE = 3, SIDE = 5;   // SIDE: each direction runs 5 px to one side, so the two do not overlap
+const DOTS_ON_LINE = 3, SIDE = 5;   // SIDE variable: each direction runs 5 px to one side, so the two do not overlap
 const pending = {}, nextEmit = {};  // "from>to" -> messages not drawn yet / earliest time for the next dot
 const dots = [];                    // { g, from, to, start, duration, stoppedAt, at }
-let liveEdges = new Set();          // "a-b" pairs that have a line right now (set by drawCluster)
+let liveEdges = new Set();          // "a-b" pairs that have a line right now 
 const pairKey = (a, b) => [a, b].sort().join('-');
 
 function sendDots(flows) {
-  if (document.hidden) { for (const k in pending) pending[k] = 0; return; }   // no frames run: do not pile up dots
+  if (document.hidden) { for (const k in pending) pending[k] = 0; return; }   // do not pile up dots
   const now = Date.now(), duration = 380 * SLOW, gap = duration / DOTS_ON_LINE;
   for (const f of flows) pending[f.from + '>' + f.to] = (pending[f.from + '>' + f.to] || 0) + f.n;
   for (const key in pending) {
@@ -369,7 +420,7 @@ function sendDots(flows) {
     // how many dots can leave before the next poll, keeping `gap` between them
     const start = Math.max(now, nextEmit[key] || 0);
     const slots = Math.ceil((now + POLL_MS - start) / gap);
-    if (slots <= 0) continue;                      // line still full: the messages wait for a later poll
+    if (slots <= 0) continue;                      // the messages wait for a later poll
     const count = Math.min(pending[key], slots);
     const base = Math.floor(pending[key] / count), extra = pending[key] % count;
     pending[key] = 0;
@@ -389,14 +440,14 @@ function sendDots(flows) {
   }
 }
 
-// Where a node is drawn right now. While the layout changes, a node slides for .7 s (CSS transition),
+// Where a node is drawn right now. While the layout changes, a node slides for .7 s,
 // so its place on screen is between the old and the new position: we read it from the computed style.
 function livePos(id) {
   const m = new DOMMatrixReadOnly(getComputedStyle(nodeG[id]).transform);
   return { x: m.e, y: m.f };
 }
 
-// Runs on every animation frame. Lines and dots are placed between the CURRENT positions of their nodes,
+// Runs on every animation frame. Lines and dots are placed between the current positions of their nodes,
 // so they move together with the nodes. A dot whose line is gone stops where it is and fades out.
 const FADE_MS = 300;
 function frame() {
@@ -411,7 +462,7 @@ function frame() {
     const d = dots[i];
     const t = (now - d.start) / d.duration;
     if (!d.stoppedAt && !liveEdges.has(pairKey(d.from, d.to))) {
-      if (t < 0 || !d.at) { d.g.remove(); dots.splice(i, 1); continue; }   // had not left yet: just drop it
+      if (t < 0 || !d.at) { d.g.remove(); dots.splice(i, 1); continue; }   // had not left yet just drop it
       d.stoppedAt = now;
     }
     if (d.stoppedAt) {
@@ -439,21 +490,118 @@ function setSlow(value) {
 document.querySelectorAll('.speed button').forEach(b => b.addEventListener('click', () => setSlow(Number(b.dataset.slow))));
 setSlow(SLOW);
 
-// ---------- drawing ----------
-const CENTER = { x: 300, y: 210 }, RADIUS = 150, ISOLATED_X = 620;
+// the drawings on the site
+// The drawing uses the real size of its area in pixels, so the text keeps its size
+// and the ring of nodes grows or shrinks with the window. geometry() runs on every resize of the area.
+const G = { W: 700, H: 420, cx: 300, cy: 210, Rx: 150, Ry: 150, nr: 34, short: false,
+            zone: { x: 560, y: 40, w: 120, h: 340 } };
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function geometry() {
+  const main = document.getElementById('main');
+  const W = Math.max(main.clientWidth, 200), H = Math.max(main.clientHeight, 160);
+  const compact = W < 640 || H < 360;            // no legend, short labels below the nodes
+  main.classList.toggle('compact', compact);
+  const top = 34, bottom = compact ? 10 : 30;    // room for the speed buttons and the legend
+  // the "isolated" area is a column on the right, on a narrow area a row at the bottom, only while it is needed
+  const nIso = NODES.filter(n => isIsolated(view[n.id])).length;
+  let zone = null, areaW = W - 24, areaH = H - top - bottom;
+  if (W >= 520) {
+    const zw = 120;
+    zone = { x: W - zw - 8, y: top, w: zw, h: H - top - bottom };
+    areaW = W - zw - 24;
+  } else if (nIso > 0) {
+    const zh = 92;
+    zone = { x: 8, y: H - bottom - zh, w: W - 16, h: zh };
+    areaH -= zh + 8;
+  }
+  const k = Math.max(NODES.length - 1, 1);       // nodes on the ring when one of them leads in the centre
+  // The ring is an ellipse, so a wide window spreads the nodes sideways. On a big area the labels sit outside
+  // the ring, so the ring leaves room for them, on a compact area they go below the nodes.
+  // The node size follows the space between neighbors on the ring.
+  // First try the long label, if the nodes come out too small, use the short one.
+  let nr, Rx, Ry, short;
+  const maxNr = clamp(Math.min(areaW, areaH) / 16, 34, 46);   // a big area gets bigger nodes
+  for (short of compact ? [true] : [false, true]) {
+    const side = compact ? 34 : (short ? 66 : 124) + 6;   // what a node needs sideways besides its circle
+    nr = maxNr;
+    for (let i = 0; i < 2; i++) {                 // two rounds are enough the radius depends on the size and back
+      Ry = areaH / 2 - nr - (compact ? 26 : 22);
+      Rx = areaW / 2 - (compact ? Math.max(nr, side) : nr + side) - 4;
+      Rx = Math.min(Rx, Ry * 1.6); Ry = Math.min(Ry, Rx * 1.6);   // not too flat
+      const r = Math.min(Rx, Ry);
+      nr = clamp(Math.min(2 * Math.PI * r / k * 0.32, r * 0.32), 13, maxNr);
+    }
+    if (nr >= 26) break;
+  }
+  Rx = Math.max(Rx, nr * 2.2); Ry = Math.max(Ry, nr * 2.2);
+  Object.assign(G, { W, H, nr, short, Rx, Ry, zone, nIso, radial: !compact,
+                     cx: 12 + areaW / 2, cy: top + areaH / 2 });
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  zone_.style.display = zone ? '' : 'none';
+  if (zone) {
+    zoneRect.setAttribute('x', zone.x); zoneRect.setAttribute('y', zone.y);
+    zoneRect.setAttribute('width', zone.w); zoneRect.setAttribute('height', zone.h);
+    zoneText.setAttribute('x', zone.x + zone.w / 2); zoneText.setAttribute('y', zone.y + 18);
+  }
+  noLeader.setAttribute('x', G.cx); noLeader.setAttribute('y', G.cy + 5);
+  for (const id in nodeG) sizeNode(nodeG[id]);
+}
+
+// a long name gets a smaller font, so it stays inside its circle
+function fitName(name) {
+  const base = Math.max(8, Math.min(G.nr * 0.41, G.nr * 0.48));
+  name.setAttribute('font-size', base.toFixed(1));
+  const width = name.getComputedTextLength(), room = G.nr * 1.7;   // a little less than the diameter
+  if (width > room) name.setAttribute('font-size', Math.max(7, base * room / width).toFixed(1));
+}
+
+// circle and texts of one node, for the current node size. Small nodes show only the name:
+// the color of the circle still tells the role.
+function sizeNode(g) {
+  const [circle, name, role, under] = g.children, nr = G.nr, small = nr < 24;
+  circle.setAttribute('r', nr);
+  fitName(name);
+  name.setAttribute('y', small ? nr * 0.14 : -nr * 0.06);
+  role.setAttribute('font-size', (nr * 0.3).toFixed(1)); role.setAttribute('y', nr * 0.44);
+  role.style.display = small ? 'none' : '';
+  under.setAttribute('font-size', G.short ? 10 : clamp(nr * 0.3, 11, 13).toFixed(1));
+}
+
+// the line next to a node goes on the outside of the ring,right of a node on the right side, left of one
+// on the left, above or below one at the top or bottom. The leader and the isolated nodes get it below.
+function placeLabel(under, p, outside) {
+  const nr = G.nr;
+  const dx = p.x - G.cx, dy = p.y - G.cy, len = Math.hypot(dx, dy);
+  let x = 0, y = nr + 16, anchor = 'middle';
+  if (outside && G.radial && len >= 1) {
+    const ux = dx / len, uy = dy / len;
+    if (Math.abs(ux) > 0.35) { x = ux * (nr + 8); y = uy * (nr + 8) + 4; anchor = ux > 0 ? 'start' : 'end'; }
+    else if (uy < 0) y = -nr - 8;
+  }
+  under.setAttribute('x', x); under.setAttribute('y', y); under.style.textAnchor = anchor;
+}
 
 function layout() {
   const leader = currentLeader();
   const pos = {};
   const ring = NODES.filter(n => n.id !== leader && !isIsolated(view[n.id]));
   const isolated = NODES.filter(n => isIsolated(view[n.id]));
-  if (leader) pos[leader] = CENTER;
+  if (leader) pos[leader] = { x: G.cx, y: G.cy };
   const k = Math.max(ring.length, 1);
   ring.forEach((n, i) => {   // evenly around the centre: 2 -> left and right, 3 -> triangle, 4 -> an X
     const a = -Math.PI / 2 + Math.PI / k + i * 2 * Math.PI / k;
-    pos[n.id] = { x: CENTER.x + RADIUS * Math.cos(a), y: CENTER.y + RADIUS * Math.sin(a) };
+    pos[n.id] = { x: G.cx + G.Rx * Math.cos(a), y: G.cy + G.Ry * Math.sin(a) };
   });
-  isolated.forEach((n, i) => { pos[n.id] = { x: ISOLATED_X, y: 110 + i * 110 }; });
+  // the isolated area is a column from top to bottom, or a row from left to right, closer together when many
+  const z = G.zone;
+  if (z && z.h >= z.w) {
+    const step = Math.min(G.nr * 3.2, (z.h - 40) / Math.max(isolated.length, 1));
+    isolated.forEach((n, i) => { pos[n.id] = { x: z.x + z.w / 2, y: z.y + 30 + G.nr + i * step }; });
+  } else if (z) {
+    const step = Math.min(G.nr * 3.2, (z.w - 20) / Math.max(isolated.length, 1));
+    isolated.forEach((n, i) => { pos[n.id] = { x: z.x + 10 + step / 2 + i * step, y: z.y + 26 + G.nr * 0.7 }; });
+  }
   return { leader, pos };
 }
 
@@ -467,34 +615,41 @@ function el(tag, attrs, parent) {
 }
 
 // static parts of the drawing, created once
-const zone = el('g', {}, svg);
-el('rect', { x: 560, y: 40, width: 120, height: 340, rx: 8, fill: 'none', stroke: '#3c3c3c', 'stroke-dasharray': '4 4' }, zone);
-el('text', { x: 620, y: 62, 'text-anchor': 'middle', fill: '#858585', 'font-size': 12 }, zone).textContent = 'isolated';
+const zone_ = el('g', {}, svg);
+const zoneRect = el('rect', { rx: 8, fill: 'none', stroke: '#3c3c3c', 'stroke-dasharray': '4 4' }, zone_);
+const zoneText = el('text', { 'text-anchor': 'middle', fill: '#858585', 'font-size': 12 }, zone_);
+zoneText.textContent = 'isolated';
 const edgeLayer = el('g', {}, svg);
 const dotLayer = el('g', {}, svg);
-const noLeader = el('text', { x: CENTER.x, y: CENTER.y + 5, 'text-anchor': 'middle', fill: '#f14c4c', 'font-size': 15 }, svg);
+const noLeader = el('text', { 'text-anchor': 'middle', fill: '#f14c4c', 'font-size': 15 }, svg);
 const nodeG = {};
-for (const n of NODES) {
-  const g = el('g', { class: 'node-g' }, svg);
-  g.style.transform = `translate(${CENTER.x}px, ${CENTER.y}px)`;
-  el('circle', { r: 34, fill: '#2d2d2d' }, g);
-  el('text', { y: -2, 'font-size': 14, 'font-weight': 600 }, g);
-  el('text', { y: 15, 'font-size': 11 }, g);
-  el('text', { y: 54, 'font-size': 11 }, g);
-  g.addEventListener('click', () => select(n.id));
-  g.addEventListener('contextmenu', e => openMenu(e, n.id));
-  nodeG[n.id] = g;
+// one group per node: circle, name, role and the line under it. Created in init(), once the nodes are known.
+function createNodes() {
+  for (const n of NODES) {
+    const g = el('g', { class: 'node-g' }, svg);
+    g.style.transform = `translate(${G.cx}px, ${G.cy}px)`;
+    el('circle', { fill: '#2d2d2d' }, g);
+    el('text', { 'font-weight': 600 }, g);
+    el('text', {}, g);
+    el('text', { class: 'label' }, g);
+    g.addEventListener('click', e => { e.stopPropagation(); select(n.id, true); });
+    g.addEventListener('contextmenu', e => openMenu(e, n.id));
+    nodeG[n.id] = g;
+    sizeNode(g);
+  }
 }
 
 function drawCluster() {
+  // the isolated row of a narrow area comes and goes with the isolated nodes, and changes the space for the ring
+  if (NODES.filter(n => isIsolated(view[n.id])).length !== G.nIso) geometry();
   const { leader, pos } = layout();
-  // edges: leader <-> every follower in the ring (Raft traffic goes through the leader).
+  // leader <-> every follower in the ring.
   // Their look comes from the traffic the page saw: both ways, one way only, or nothing for 1.5 s.
   edgeLayer.textContent = '';
   const drawn = new Set();
   function edge(x, y, cls) {
     drawn.add(pairKey(x, y));
-    // the ends are set on every frame from where the nodes are drawn right now (see frame())
+    // the ends are set on every frame from where the nodes are drawn right now (frame())
     const a = livePos(x), b = livePos(y);
     el('line', { class: 'edge ' + cls, x1: a.x, y1: a.y, x2: b.x, y2: b.y, 'data-a': x, 'data-b': y }, edgeLayer);
   }
@@ -505,7 +660,7 @@ function drawCluster() {
       edge(leader, n.id, out && back ? '' : out || back ? 'oneway' : 'silent');
     }
   }
-  // any other pair that exchanged messages recently: elections (pre-votes and votes go to everyone)
+  // any other pair that exchanged messages recently: elections
   for (const a of NODES) for (const b of NODES) {
     if (a.id >= b.id || drawn.has([a.id, b.id].sort().join('-')) || !pos[a.id] || !pos[b.id]) continue;
     if (quietFor(a.id, b.id) < 1500 || quietFor(b.id, a.id) < 1500) edge(a.id, b.id, 'election');
@@ -520,16 +675,20 @@ function drawCluster() {
     noLeader.textContent = 'no leader · ' + (ms / 1000).toFixed(1) + ' s';
   }
   for (const n of NODES) {
-    const v = view[n.id], g = nodeG[n.id], p = pos[n.id] || CENTER;
+    const v = view[n.id], g = nodeG[n.id], p = pos[n.id] || { x: G.cx, y: G.cy };
     g.style.transform = `translate(${p.x}px, ${p.y}px)`;
     const [circle, name, role, under] = g.children;
+    placeLabel(under, p, n.id !== leader && !isIsolated(v) && pos[n.id]);
     circle.setAttribute('stroke', roleColor(v));
     circle.setAttribute('stroke-dasharray', v && v.reachable ? '' : '5 4');
     circle.setAttribute('fill', n.id === selected ? '#37373d' : '#2d2d2d');
-    name.textContent = n.id + (n.id === leader ? ' ★' : '');
+    const text = n.id + (n.id === leader ? ' ★' : '');
+    if (name.textContent !== text) { name.textContent = text; fitName(name); }
     if (!v || !v.status) { role.textContent = 'no answer'; under.textContent = ''; continue; }
     role.textContent = !v.reachable ? 'DOWN' : isIsolated(v) ? 'ISOLATED' : v.status.role;
-    under.textContent = 'T' + v.status.term + ' · log ' + v.status.lastLogIndex + ' · c ' + v.status.commitIndex;
+    under.textContent = G.short   // a shorter line, so neighbors on the ring do not overlap
+        ? 'T' + v.status.term + ' · ' + v.status.lastLogIndex + '/' + v.status.commitIndex
+        : 'T' + v.status.term + ' · log ' + v.status.lastLogIndex + ' · c ' + v.status.commitIndex;
   }
 }
 
@@ -553,7 +712,7 @@ function drawSide() {
 }
 
 // What a node says about a peer is only as fresh as its last contact with it. A follower talks only to its
-// leader, so about the other followers it keeps an old opinion (e.g. "down" from a pre-vote long ago).
+// leader, so about the other followers it keeps an old opinion.
 function peerOpinion(s, p) {
   const talksToIt = s.role !== 'FOLLOWER' || p.id === s.leader;
   const fresh = p.msSinceHeard >= 0 && p.msSinceHeard < 3000;
@@ -569,7 +728,7 @@ function fmtMs(ms) { return ms < 0 ? 'never' : ms < 1000 ? ms + ' ms' : (ms / 10
 let actionsFor = null;
 function drawDetails() {
   if (!selected) return;
-  const box = document.getElementById('details');
+  const box = document.getElementById('details-body');
   if (actionsFor !== selected) {   // the buttons are built once per selection, so a click is never lost to a redraw
     actionsFor = selected;
     box.innerHTML = `<div id="det-info"></div>
@@ -623,9 +782,14 @@ function drawBars() {
 
 function render() { drawCluster(); drawSide(); drawDetails(); drawBars(); }
 
-function select(id) { selected = id; render(); }
+// the user clicked the node in the drawing. On a narrow screen the details then float in.
+function select(id, byClick) {
+  selected = id;
+  if (byClick && isNarrow()) setPart('details', true);
+  render();
+}
 
-// ---------- actions (the same functions for the details panel, the presets and later the right click) ----------
+// actions (the same functions for the details panel, the presets and later the right click)
 function out(text, cls) {
   const o = document.getElementById('output');
   const line = document.createElement('div');
@@ -655,7 +819,7 @@ async function crash(id) {
   catch (e) { out(`${id} CRASH failed: ${e.message}`, 'err'); }
 }
 
-// ---------- right click menu: the same actions as the details panel ----------
+// right click menu is the same actions as the details panel 
 const menu = document.getElementById('menu');
 const MENU = [
   ['Isolate for 5 s', id => fault(id, { type: 'isolate', value: 5 })],
@@ -679,9 +843,11 @@ function openMenu(e, id) {
     }
     menu.appendChild(d);
   }
-  menu.style.left = e.clientX + 'px';
-  menu.style.top = e.clientY + 'px';
   menu.style.display = 'block';
+  // keep the whole menu on the screen, also near the right or bottom edge
+  const box = menu.getBoundingClientRect();
+  menu.style.left = Math.max(0, Math.min(e.clientX, window.innerWidth - box.width - 4)) + 'px';
+  menu.style.top = Math.max(0, Math.min(e.clientY, window.innerHeight - box.height - 4)) + 'px';
 }
 document.addEventListener('click', e => { if (!menu.contains(e.target)) menu.style.display = 'none'; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') menu.style.display = 'none'; });
@@ -697,7 +863,7 @@ document.querySelectorAll('.preset').forEach(b => b.addEventListener('click', ()
   if (p === 'noreply') fault(leader, { type: 'noreply' });
 }));
 
-// ---------- terminal ----------
+// terminal menu
 const history = []; let histPos = 0;
 const termOut = document.getElementById('term-out');
 function term(text, cls) {
@@ -725,30 +891,146 @@ document.getElementById('term-cmd').addEventListener('keydown', async e => {
   } catch (err) { term('  ' + err.message, 'err'); }
 });
 
-// ---------- panels: activity bar and tabs, like VS Code ----------
+// panels: activity bar and tabs
+// Also the layout toggles in the title bar and the sashes.
+// What is shown and how big is remembered in the browser (localStorage), so a reload keeps the layout.
+// On a narrow screen the side bar and the details float over the cluster; that is never remembered.
 const app = document.getElementById('app');
-function showSide(which) {
-  const btn = document.getElementById('act-' + which);
-  if (btn.classList.contains('on')) { btn.classList.remove('on'); app.classList.add('no-side'); return; } // click again: hide
-  document.querySelectorAll('#activity button').forEach(b => b.classList.remove('on'));
-  btn.classList.add('on'); app.classList.remove('no-side');
-  document.getElementById('view-nodes').style.display = which === 'nodes' ? '' : 'none';
-  document.getElementById('view-presets').style.display = which === 'presets' ? '' : 'none';
-}
-document.getElementById('act-nodes').onclick = () => showSide('nodes');
-document.getElementById('act-presets').onclick = () => showSide('presets');
-document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.addEventListener('click', () => {
-  app.classList.remove('no-panel');
-  document.querySelectorAll('#tabs button[data-tab]').forEach(x => x.classList.toggle('on', x === b));
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === b.dataset.tab));
-}));
-document.getElementById('hide-panel').onclick = () => app.classList.add('no-panel');
+const LAYOUT_KEY = 'raft.layout';
+const layoutState = { side: true, panel: true, details: true, view: 'nodes', tab: 'terminal', sizes: {} };
+try { Object.assign(layoutState, JSON.parse(localStorage.getItem(LAYOUT_KEY)) || {}); } catch (e) { /* defaults */ }
+function saveLayout() { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layoutState)); } catch (e) { /* not remembered */ } }
 
-poll();
-setInterval(poll, POLL_MS);
-requestAnimationFrame(frame);   // lines and dots follow the nodes on every frame
-pollEvents();
-setInterval(pollEvents, 1000);   // the timeline does not need to be as fast as the diagram
+const narrowQuery = matchMedia('(max-width: 900px)');
+function isNarrow() { return narrowQuery.matches; }
+const overlay = { side: false, details: false };   // narrow screens: which floating part is open
+function shown(part) { return part !== 'panel' && isNarrow() ? overlay[part] : layoutState[part]; }
+
+function applyLayout() {
+  for (const part of ['side', 'panel', 'details']) {
+    app.classList.toggle('no-' + part, !shown(part));
+    document.getElementById('tg-' + part).classList.toggle('on', shown(part));
+  }
+  for (const [name, px] of Object.entries(layoutState.sizes)) app.style.setProperty(name, px + 'px');
+  document.getElementById('view-nodes').style.display = layoutState.view === 'nodes' ? '' : 'none';
+  document.getElementById('view-presets').style.display = layoutState.view === 'presets' ? '' : 'none';
+  document.querySelectorAll('#activity button').forEach(b => b.classList.toggle('on', shown('side') && b.id === 'act-' + layoutState.view));
+  document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === layoutState.tab));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === layoutState.tab));
+}
+
+function setPart(part, visible) {
+  if (part !== 'panel' && isNarrow()) {
+    overlay[part] = visible;
+    if (visible) overlay[part === 'side' ? 'details' : 'side'] = false;   // one floating part at a time
+  } else {
+    layoutState[part] = visible;
+    saveLayout();
+  }
+  applyLayout();
+}
+const togglePart = part => setPart(part, !shown(part));
+
+// activity bar: a view opens the side bar; clicking the open view again hides it
+function activity(viewName) {
+  if (shown('side') && layoutState.view === viewName) { setPart('side', false); return; }
+  layoutState.view = viewName;
+  setPart('side', true);
+  saveLayout();
+}
+document.getElementById('act-nodes').onclick = () => activity('nodes');
+document.getElementById('act-presets').onclick = () => activity('presets');
+document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.addEventListener('click', () => {
+  layoutState.tab = b.dataset.tab;
+  setPart('panel', true);
+}));
+document.getElementById('hide-panel').onclick = () => setPart('panel', false);
+document.getElementById('close-details').onclick = () => setPart('details', false);
+for (const part of ['side', 'panel', 'details']) document.getElementById('tg-' + part).onclick = () => togglePart(part);
+narrowQuery.addEventListener('change', () => { overlay.side = overlay.details = false; applyLayout(); });
+
+// keyboard shortcuts, and it works with a Greek keyboard layout too
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && isNarrow()) { overlay.side = overlay.details = false; applyLayout(); }
+  if (!e.ctrlKey) return;
+  let part = null;
+  if (e.code === 'KeyB') part = e.altKey ? 'details' : 'side';
+  else if (e.code === 'KeyJ' || e.code === 'Backquote') part = 'panel';
+  if (part) { e.preventDefault(); togglePart(part); }
+});
+
+// a click on the empty drawing closes a floating part (narrow screens)
+svg.addEventListener('click', () => { if (isNarrow() && (overlay.side || overlay.details)) { overlay.side = overlay.details = false; applyLayout(); } });
+
+// sashes to drag a border and resize the part next to it
+function sash(id, sizeVar, sizeAt) {
+  const s = document.getElementById(id);
+  s.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    s.setPointerCapture(e.pointerId);
+    s.classList.add('drag'); document.body.classList.add('dragging');
+    const move = ev => {
+      layoutState.sizes[sizeVar] = Math.round(sizeAt(ev));
+      app.style.setProperty(sizeVar, layoutState.sizes[sizeVar] + 'px');
+    };
+    const up = () => {
+      s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', up);
+      s.classList.remove('drag'); document.body.classList.remove('dragging');
+      saveLayout();
+    };
+    s.addEventListener('pointermove', move); s.addEventListener('pointerup', up);
+  });
+  s.addEventListener('dblclick', () => {   // double click: back to the default size
+    delete layoutState.sizes[sizeVar]; app.style.removeProperty(sizeVar); saveLayout();
+  });
+}
+sash('sash-side', '--side-w', e => clamp(e.clientX - 48, 150, 480));
+sash('sash-details', '--details-w', e => clamp(window.innerWidth - e.clientX, 220, 640));
+sash('sash-panel', '--panel-h', e => clamp(window.innerHeight - 22 - e.clientY, 80, window.innerHeight * 0.7));
+
+// find the nodes, then build everything that depends on them
+// the nodes can be the default ones that we used until now or we have a .conf and we read it to make our own nodes.
+async function discover() {
+  const given = new URLSearchParams(location.search).get('nodes');
+  if (given) {
+    return given.split(',').map(part => {
+      const [id, url] = part.split('=');
+      return { id: id.trim(), url: url.trim().replace(/\/$/, '') };
+    });
+  }
+  try {
+    // the node of this page answers from cluster.conf: [{id, url}, ...] in the order of the file
+    const members = await getJson(location.origin + '/cluster');
+    return members.map(m => {
+      const url = new URL(m.url);
+      if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') url.hostname = location.hostname;
+      return { id: m.id, url: url.origin };
+    });
+  } catch (e) {
+    out('could not ask this page\'s node for the cluster (' + e.message + '): using node1..node3', 'err');
+    return [1, 2, 3].map(k => ({ id: 'node' + k, url: 'http://127.0.0.1:' + (8080 + k) }));
+  }
+}
+
+async function init() {
+  applyLayout();
+  NODES = await discover();
+  // the node column of the timeline is as wide as the longest name
+  document.documentElement.style.setProperty('--tl-node', Math.max(5, ...NODES.map(n => n.id.length)) + 'ch');
+  out(`${NODES.length} nodes: ` + NODES.map(n => `${n.id} ${n.url}`).join(', '));
+  document.getElementById('nodes-title').textContent = `Available nodes (${NODES.length})`;
+  for (const n of NODES) tlShow.nodes.add(n.id);
+  filterBoxes('tl-nodes', NODES.map(n => n.id), tlShow.nodes);
+  geometry();
+  createNodes();
+  new ResizeObserver(() => { geometry(); if (Object.keys(view).length) render(); }).observe(document.getElementById('main'));
+  poll();
+  setInterval(poll, POLL_MS);
+  requestAnimationFrame(frame);   // lines and dots follow the nodes on every frame
+  pollEvents();
+  setInterval(pollEvents, 1000);   // the timeline does not need to be as fast as the diagram
+}
+init();
 </script>
 </body>
 </html>

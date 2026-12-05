@@ -53,6 +53,7 @@ public class NodeLogger {
     private static final int MAX_ENTRIES_SHOWN = 4;
 
     private final String nodeId;
+    private final String tag;   // our id, padded to the longest id of the cluster
     private final boolean color = !"false".equalsIgnoreCase(System.getProperty("raft.color"));
     private volatile boolean verbose = Boolean.getBoolean("raft.verbose");
 
@@ -67,7 +68,12 @@ public class NodeLogger {
     private long nextSeq = 1;
 
     public NodeLogger(String nodeId) {
+        this(nodeId, nodeId.length());
+    }
+
+    public NodeLogger(String nodeId, int idWidth) {
         this.nodeId = nodeId;
+        this.tag = String.format("%-" + idWidth + "s", nodeId);
     }
 
     public boolean isVerbose() {
@@ -82,7 +88,7 @@ public class NodeLogger {
         LocalTime now = LocalTime.now();
         if (TIMELINE.contains(kind)) remember(now, kind, term, role, message);
         String header = String.format("%s [%s|T%-2d|%-9s] %s",
-                now.format(TIME), nodeId, term, role, kind.label);
+                now.format(TIME), tag, term, role, kind.label);
         if (color) {
             System.out.println(kind.color + header + RESET + " " + message);
         } else {

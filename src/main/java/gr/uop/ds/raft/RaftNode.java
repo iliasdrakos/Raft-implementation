@@ -128,7 +128,8 @@ public class RaftNode {
      */
     public RaftNode(String nodeId, Map<String, String> cluster, FaultInjector faults) throws IOException {
         this.nodeId = nodeId;
-        this.out = new NodeLogger(nodeId);
+        int idWidth = cluster.keySet().stream().mapToInt(String::length).max().orElse(nodeId.length());
+        this.out = new NodeLogger(nodeId, idWidth);
         this.storage = new PersistentState(nodeId);
         this.log = new RaftLog(new LogStorage(Path.of("data", nodeId)));
         PersistentState.State saved = storage.load();
