@@ -18,21 +18,17 @@ import gr.uop.ds.raft.RaftNode;
 @SpringBootApplication // scans only this package (gr.uop.ds.raft.admin): the core has no Spring annotations
 public class DashboardServer {
 
-    public static ConfigurableApplicationContext start(int port, RaftNode node, FaultInjector faults) {
+    public static ConfigurableApplicationContext start(int port,String address, RaftNode node, FaultInjector faults) {
         SpringApplication app = new SpringApplication(DashboardServer.class);
         app.setBannerMode(Banner.Mode.OFF);
         app.setLogStartupInfo(false);
-        app.setDefaultProperties(Map.of(
-                "server.port", port,
-                "server.address", "127.0.0.1",   // FAULT and CRASH must be reachable only from this computer
-                "logging.level.root", "WARN"));  // keep the terminal for the Raft log
         app.addInitializers(ctx -> {
             ctx.getBeanFactory().registerSingleton("raftNode", node);
             ctx.getBeanFactory().registerSingleton("faultInjector", faults);
         });
         app.setDefaultProperties(Map.of(
             "server.port", port,
-            "server.address", "127.0.0.1",   // FAULT and CRASH must be reachable only from this computer
+            "server.address", address,   // FAULT and CRASH must be reachable only from this computer
             "server.error.include-message", "always", // a 400 says why, e.g. "drop" needs a "value"
             "logging.level.root", "WARN"));  // keep the terminal for the Raft log
         return app.run();

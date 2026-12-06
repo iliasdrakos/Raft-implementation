@@ -33,7 +33,8 @@ import io.grpc.StatusRuntimeException;
  * status is "ok", "fail" or "unknown". start_ns/end_ns come from System.nanoTime() of this process,
  * so all threads share the same clock. The checker only needs this file.
  *
- * Usage: RaftClient [threads] [seconds] [keys] [historyFile] or (defaults: 5 30 3 history.csv)
+ * Usage: {@code RaftClient [threads] [seconds] [keys] [historyFile]} (defaults: 5 30 3 history.csv).
+ * The cluster comes from the same file as the nodes (-Draft.config=cluster.conf).
  */
 public class RaftClient {
 

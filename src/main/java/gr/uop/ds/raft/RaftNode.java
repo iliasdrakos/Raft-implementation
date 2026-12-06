@@ -94,7 +94,7 @@ public class RaftNode {
     private final Stats stats = new Stats();   // counters for the experiments (STATS command)
     private volatile boolean preVoteEnabled = Boolean.parseBoolean(System.getProperty("raft.prevote", "true"));   // PREVOTE on|off, or -Draft.prevote=false
     private final boolean checkQuorumEnabled = Boolean.parseBoolean(System.getProperty("raft.checkQuorum", "true")); // -Draft.checkQuorum=false
-    private final boolean readIndexEnabled = Boolean.parseBoolean(System.getProperty("raft.readIndex", "true")); // -Draft.ReadIndex=false
+    private final boolean readIndexEnabled = Boolean.parseBoolean(System.getProperty("raft.readIndex", "true")); // -Draft.readIndex=false
     private final boolean unsafeReads = Boolean.parseBoolean(System.getProperty("raft.unsafeReads", "false")); //-Draft.unsafeReads=true answer GETs from the local state machine, on any node,without ReadIndex. This is deliberately unsafe (stale reads).
     private final Map<String, Long> lastAckSentAt = new HashMap<>(); // per peer: when the newest request it answered was SENT (nanoTime)
     private long readRequestedAt = 0; // nanoTime of the newest read that waits for a heartbeat round
@@ -841,6 +841,7 @@ public class RaftNode {
             String session = e.getClientId().isEmpty() ? "" : " [" + e.getClientId() + " #" + e.getSeq() + "]";
             print(result.startsWith("ERR") ? ERROR : APPLY, "apply " + lastApplied + ": \"" + e.getCommand() + "\"" + session
                     + (dup ? " DUPLICATE, not applied again" : "") + " -> " + result);
+            stats.applied(lastApplied);
             CompletableFuture<String> waiting = pending.remove(lastApplied);
             if (waiting != null) {
                 waiting.complete(result);   // wake up the client that waits for this index
@@ -1067,7 +1068,8 @@ public class RaftNode {
                         onAppendResponse(peer, req, resp);
                     }
                     @Override public void onError(Throwable t) {
-                        markPeer(peer, false, Status.fromThrowable(t).getCode().toString());
+                        Status s = Status.fromThrowable(t);
+                        markPeer(peer, false, s.getCode() + " " + s.getDescription());
                         channels.get(peer).resetConnectBackoff();
                         release(peer);                                 // if it failed wait for the next tick, no hot loop
                     }

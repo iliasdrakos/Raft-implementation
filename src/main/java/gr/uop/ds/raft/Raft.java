@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+
 import gr.uop.ds.raft.admin.DashboardServer;
 import gr.uop.ds.raft.proto.CommandResponse;
 import io.grpc.Server;
@@ -15,14 +16,16 @@ import io.grpc.ServerInterceptors;
 
 /**
  * Entry point of one Raft node.
- * Usage: { @code Raft <nodeId }, For now the cluster is fixed: node1..node3 on ports 50051..50053.
- * It starts the gRPC server, then the node, and reads commands from the terminal:
- *   GET key        answered from this node's own KvStore (on a follower the value may be stale)
- *   PUT key value  goes to the log through submit(); only the leader accepts it
- *   DEL key        same as PUT
- *   STATUS         the state of this node (role, term, leader, commit, peers)
- *   LOG            every entry of the log and whether it is committed
- *   VERBOSE on|off show or hide the empty heartbeats
+ * Usage: {@code Raft <nodeId>}, where nodeId is a name from the cluster file
+ * (-Draft.config=cluster.conf; without it -Draft.cluster or -Draft.nodes, see ClusterConfig).
+ * It starts the gRPC server, then the node and the dashboard API, and reads commands
+ * from the terminal (HELP prints them all):
+ *   PUT key value      through the log; on a follower it is forwarded to the leader
+ *   DEL key, INCR key  same as PUT
+ *   GET key            linearizable read (ReadIndex, or through the log with -Draft.readIndex=false)
+ *   LGET key           local read from this node's KvStore: fast, but may be stale
+ *   STATUS, LOG        the state of this node / every entry of the log
+ *   FAULT, CRASH       fault injection
  */
 public class Raft {
 
@@ -32,6 +35,11 @@ public class Raft {
      * @param args args[0] is the id of this node (default is "node1")
      */
     public static void main(String[] args) throws Exception {
+        // The JVM remembers a FAILED name lookup for 10 s.
+        // In Docker a restarted container is missing from DNS for a moment
+        // It must run before the first lookup, because the JVM reads it once.
+        java.security.Security.setProperty("networkaddress.cache.negative.ttl", "0");
+
         Map<String, String> cluster = ClusterConfig.load();        
         String nodeId = args.length > 0 ? args[0] : "node1";
         ClusterConfig.Member me = ClusterConfig.member(nodeId);   // our own line of cluster.conf
@@ -47,8 +55,9 @@ public class Raft {
         node.start();
         if (Boolean.parseBoolean(System.getProperty("raft.http", "true"))) {   // -Draft.http=false: no dashboard API
             int httpPort = Integer.getInteger("raft.httpPort", me.httpPort()); // node1 -> 8081, node2 -> 8082, node3 -> 8083
-            DashboardServer.start(httpPort, node, faults);
-            System.out.println("[" + nodeId + "] dashboard API on http://127.0.0.1:" + httpPort + "/status");
+            String httpAddress = System.getProperty("raft.httpAddress", "127.0.0.1");
+            DashboardServer.start(httpPort,httpAddress, node, faults);
+            System.out.println("[" + nodeId + "] dashboard API on http://" + httpAddress + ":" + httpPort + "/status");
         }
         // Temporary "client" to type commands in the leader's terminal, e.g. PUT x 5
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
@@ -287,6 +296,16 @@ public class Raft {
     }
 
     private static void printHelp() {
-        System.out.println("commands: PUT key value | DEL key | GET key| LGET key | INCR key | RETRY | STATUS | LOG | VERBOSE on|off | HELP | FAULT [isolate|drop N|delay MS|off] | CRASH | STATS [reset] | BENCH [iterations] | EVENTS");
+        System.out.println("""
+                commands:
+                PUT key value | DEL key | INCR key   through the log
+                GET key                              linearizable read
+                LGET key                             local read, may be stale
+                RETRY                                the last command again, with the same seq
+                STATUS | LOG | EVENTS | STATS [reset]
+                BENCH [n] | BENCHGET [n]
+                FAULT isolate [s] | drop N | delay MS | noreply | off
+                CRASH
+                PREVOTE on|off | VERBOSE on|off | HELP""");    
     }
 }

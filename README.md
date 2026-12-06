@@ -36,7 +36,9 @@
 | Ρυθμιζόμενο cluster από αρχείο (`cluster.conf`: δικά σου ονόματα, hosts και θύρες), πειράματα με 5 κόμβους | Ολοκληρώθηκε |
 | Όλο το cluster από **ένα** terminal (`cluster.sh`): build, εκκίνηση, εντολές, logs ανά κόμβο | Ολοκληρώθηκε |
 | Ζεστά gRPC channels: ένας κόμβος που κάνει restart φαίνεται στους άλλους μέσα σε 1 s | Ολοκληρώθηκε |
-| Docker Compose και σφάλματα ανά σύνδεση (διαμέριση δικτύου) | Επόμενο |
+| **Docker Compose**: κάθε κόμβος σε δικό του container, με δικό του volume για τα δεδομένα | Ολοκληρώθηκε |
+| Διαμέριση δικτύου στο Docker (`partition.sh`: μερικοί κόμβοι μεταφέρονται σε δεύτερο δίκτυο) | Ολοκληρώθηκε |
+| Διαμέριση που φαίνεται ολόκληρη στο dashboard, και διακοπές ανά σύνδεση | Επόμενο |
 | Integration tests, CRC στο `log.bin` | Προγραμματισμένο |
 | Snapshots / log compaction, benchmarks 3/5/7 κόμβων | Προγραμματισμένο |
 
@@ -131,8 +133,12 @@ API ανά κόμβο: `GET /status`, `GET /events?after=N`, `GET /cluster`, `PO
 raft-kv/
 ├── pom.xml
 ├── cluster.conf                         τα μέλη του cluster: όνομα, host, θύρα gRPC, θύρα HTTP
-├── cluster.sh                           όλο το cluster από ένα terminal (build, start, stop, εντολές, logs)
-├── src/main/proto/raft.proto            το συμβόλαιο: μηνύματα και RPC (κόμβοι και clients)
+├── cluster.sh                           όλο το cluster από ένα terminal
+├── Dockerfile                           image ενός κόμβου
+├── docker-compose.yml                   οι 5 κόμβοι ως containers, ο καθένας με δικό του volume
+├── cluster.docker.conf                  το cluster.conf μέσα στο Docker
+├── partition.sh                         διαμέριση δικτύου στο Docker
+├── src/main/proto/raft.proto            το συμβόλαιο: μηνύματα και RPC
 ├── src/main/java/gr/uop/ds/raft/
 │   ├── Raft.java                        main: ξεκινάει gRPC server + κόμβο, διαβάζει εντολές από το terminal
 │   ├── ClusterConfig.java               διαβάζει το cluster.conf (ή -Draft.nodes / -Draft.cluster) και ελέγχει τα λάθη του
@@ -162,7 +168,7 @@ raft-kv/
 
 ## Εκτέλεση
 
-Χρειάζονται **Java 21** και **Maven**. Το `cluster.sh` θέλει bash (Linux ή macOS).
+Χρειάζονται **Java 21** και **Maven**. Το `cluster.sh` θέλει bash (Linux ή macOS). Εναλλακτικά, με **Docker** δεν χρειάζεται τίποτα από αυτά, και δουλεύει και στα Windows (ενότητα 4).
 
 ### 1. Ποιοι κόμβοι: `cluster.conf`
 
@@ -240,6 +246,64 @@ MAVEN_OPTS="-Xmx256m -XX:+UseSerialGC" mvn -q exec:java "-Dexec.mainClass=gr.uop
 Με `exec:java` ο κόμβος τρέχει μέσα στη JVM του Maven, γι' αυτό η μνήμη μπαίνει στο `MAVEN_OPTS` και όχι στα `-D...`. Για log σε αρχείο, πρόσθεσε στο τέλος `"-Draft.color=false" 2>&1 | tee -a logs/tripoli.log`. Ξεκίνα πειράματα αφού **όλοι** οι κόμβοι τυπώσουν `dashboard API on ...`.
 
 **Tests:** `mvn test`
+
+### 4. Με Docker Compose
+
+Χρειάζεται μόνο **Docker** (σε Windows και macOS το Docker Desktop). Το compile γίνεται μέσα στο image, άρα δεν χρειάζονται Java και Maven στον υπολογιστή. Κάθε κόμβος τρέχει σε δικό του container, με δική του διεύθυνση δικτύου, και οι κόμβοι βρίσκουν ο ένας τον άλλον με το **όνομα** της υπηρεσίας.
+
+```bash
+docker compose up --build
+```
+
+Η εντολή φτιάχνει το image, ξεκινά τους 5 κόμβους και δείχνει τα logs όλων στο terminal, με το όνομα του κόμβου μπροστά σε κάθε γραμμή. Dashboard: `http://127.0.0.1:8081/dashboard.html` (ή οποιαδήποτε θύρα από 8081 έως 8085).
+
+| Εντολή | Τι κάνει |
+|---|---|
+| `docker compose up --build` | Build και εκκίνηση όλων. Το Ctrl+C σταματά όλους τους κόμβους. |
+| `docker compose up -d` | Εκκίνηση στο παρασκήνιο, χωρίς logs στο terminal |
+| `docker compose logs -f [όνομα]` | Τα logs όλων ή ενός κόμβου |
+| `docker compose stop <όνομα>` | Κανονικός τερματισμός ενός κόμβου |
+| `docker compose start <όνομα>` | Ξεκινά ξανά έναν κόμβο, π.χ. μετά από `Crash` στο dashboard. Τα δεδομένα του παραμένουν. |
+| `docker compose down` | Σταματά και σβήνει τα containers. Τα δεδομένα (volumes) **μένουν**: στο επόμενο `up` οι κόμβοι συνεχίζουν από το term και το log που είχαν. |
+| `docker compose down -v` | Το ίδιο, αλλά σβήνει και τα δεδομένα: εντελώς νέο cluster από το term 0 |
+
+Οι εντολές προς έναν κόμβο (`PUT`, `STATUS`, `FAULT ...`) δίνονται από το **Terminal** του dashboard. Εναλλακτικά, μπορείς να συνδεθείς στο terminal του ίδιου του κόμβου με `docker attach --sig-proxy=false <όνομα>` (στο Git Bash: `winpty docker attach --sig-proxy=false <όνομα>`). Το Ctrl+C αποσυνδέει χωρίς να σταματήσει τον κόμβο.
+
+**Τα αρχεία:**
+
+- `Dockerfile`: δύο στάδια. Στο πρώτο (`maven:3.9-eclipse-temurin-21`) γίνεται το compile. Το `pom.xml` αντιγράφεται πρώτο, ώστε οι βιβλιοθήκες να κατεβαίνουν μόνο όταν αλλάζει. Στο δεύτερο (`eclipse-temurin:21-jre`) μπαίνουν μόνο οι κλάσεις, τα jars και το `cluster.docker.conf`.
+- `cluster.docker.conf`: ίδια μορφή με το `cluster.conf`, αλλά ο host είναι το όνομα της υπηρεσίας (`tripoli tripoli 50051 8081`). Όλοι οι κόμβοι ακούν gRPC στην 50051, γιατί ο καθένας έχει δική του διεύθυνση. Οι θύρες HTTP διαφέρουν, για να εκτεθούν στον υπολογιστή χωρίς σύγκρουση.
+- `docker-compose.yml`: οι κοινές ρυθμίσεις γράφονται μία φορά (`x-node`), και κάθε κόμβος προσθέτει το όνομά του, τη θύρα HTTP, το volume του και τη MAC του.
+
+**Ρυθμίσεις του compose και γιατί υπάρχουν:**
+
+| Ρύθμιση | Γιατί |
+|---|---|
+| `-Draft.httpAddress=0.0.0.0` | Μέσα στο container ο HTTP server πρέπει να ακούει σε όλες τις διευθύνσεις, αλλιώς δεν φτάνει κανείς σε αυτόν. |
+| `ports: "127.0.0.1:8081:8081"` | Το dashboard εκτίθεται **μόνο** στον ίδιο υπολογιστή, γιατί από εκεί γίνονται `FAULT` και `CRASH` χωρίς έλεγχο πρόσβασης. |
+| `-Draft.publicHost=127.0.0.1` | Το `GET /cluster` δίνει στη σελίδα διευθύνσεις που ανοίγει ο browser, όχι τα εσωτερικά ονόματα του Docker. |
+| `-Dsun.net.inetaddr.ttl=1` | Αν ένας κόμβος πάρει νέα διεύθυνση, οι άλλοι το μαθαίνουν μέσα σε 1 s. Οι **αποτυχημένες** αναζητήσεις ονομάτων δεν κρατιούνται καθόλου: αυτό ρυθμίζεται στην αρχή της `main` (`networkaddress.cache.negative.ttl=0`), γιατί η JVM αγνοεί την αντίστοιχη ρύθμιση `-D...`. |
+| `mac_address` σταθερή ανά κόμβο | Χωρίς αυτήν, το Docker δίνει νέα τυχαία MAC σε κάθε εκκίνηση, και οι άλλοι κόμβοι στέλνουν για λίγα δευτερόλεπτα στην παλιά. Με σταθερή MAC, ένας κόμβος που ξεκινά ξανά ακολουθεί τον leader σε λιγότερο από 1 s. Χρειάζεται σχετικά νέα έκδοση του Docker Compose. |
+| `-Xmx256m -XX:+UseSerialGC`, `mem_limit: 400m` | Όριο μνήμης ανά κόμβο, όπως και στο `cluster.sh`. |
+| `LOGGING_LEVEL_IO_GRPC: ERROR` | Χωρίς αυτό, το gRPC γεμίζει τα logs με προειδοποιήσεις όσο ένας κόμβος είναι κάτω. |
+| `TZ: Europe/Athens` | Οι ώρες στα logs είναι ίδιες με την ώρα του υπολογιστή. |
+
+Για άλλον αριθμό κόμβων αλλάζεις το `cluster.docker.conf` **και** τις υπηρεσίες στο `docker-compose.yml` (μία υπηρεσία ανά γραμμή του αρχείου).
+
+**Στο Git Bash των Windows:** μια διαδρομή που αρχίζει με `/` μετατρέπεται σε διαδρομή των Windows πριν φτάσει στο container. Γράψε `//` στην αρχή (π.χ. `docker compose exec tripoli cat //proc/net/arp`) ή βάλε `MSYS_NO_PATHCONV=1` πριν από την εντολή.
+
+**Διαμέριση δικτύου:** το `partition.sh` μεταφέρει κόμβους σε ένα δεύτερο δίκτυο (`raft-side`). Μέσα σε κάθε δίκτυο οι κόμβοι επικοινωνούν κανονικά, ενώ ανάμεσα στα δύο δεν περνά τίποτα.
+
+```bash
+./partition.sh split <node1> <node2>     # node1 και node2 μιλούν μόνο μεταξύ τους
+./partition.sh show                      # ποιος κόμβος είναι σε ποιο δίκτυο
+./partition.sh heal                      # όλοι πίσω στο κοινό δίκτυο
+```
+
+Το script τυπώνει την ώρα κάθε μετακίνησης, για σύγκριση με τα logs. Περιορισμοί της μεθόδου:
+- Οι κόμβοι του δεύτερου δικτύου **δεν φαίνονται στο dashboard** όσο κρατά η διαμέριση (εμφανίζονται «down»). Τα logs τους φαίνονται κανονικά.
+- Οι κόμβοι μετακινούνται ένας ένας (~0,7 s ο καθένας). Αυτό ισχύει και στην επαναφορά, που περνά έτσι από ενδιάμεσες διαμερίσεις.
+- Στο δεύτερο δίκτυο ένας κόμβος παίρνει άλλη διεύθυνση, και οι ανοιχτές συνδέσεις προς την παλιά χρειάζονται 2–4 s ώσπου να εγκαταλειφθούν.
 
 ### Διακόπτες
 
@@ -341,9 +405,10 @@ java -cp target/classes gr.uop.ds.raft.LinearizabilityChecker logs/history.csv
 ## Γνωστοί περιορισμοί (τρέχουσα φάση)
 
 - Τα μέλη του cluster ορίζονται στην εκκίνηση και δεν αλλάζουν όσο τρέχει (δεν υλοποιείται αλλαγή μελών).
-- Τα πειράματα τρέχουν όλους τους κόμβους στο ίδιο μηχάνημα: μνήμη και CPU είναι κοινές, και ένας νεκρός κόμβος απαντά αμέσως «connection refused».
-- Το HTTP API ακούει μόνο στο `127.0.0.1`, επίτηδες, γιατί από εκεί γίνονται `FAULT` και `CRASH`. Άρα το dashboard ανοίγει μόνο από τον ίδιο υπολογιστή.
-- Το `cluster.sh` θέλει bash, `setsid` και `mkfifo` (Linux, macOS). Στα Windows οι κόμβοι ξεκινούν με την εκτέλεση χωρίς script.
+- Τα πειράματα τρέχουν όλους τους κόμβους στο ίδιο μηχάνημα: μνήμη και CPU είναι κοινές. Χωρίς Docker, ένας νεκρός κόμβος απαντά αμέσως «connection refused». Με Docker κάθε κόμβος έχει δική του διεύθυνση, όμως όλοι μοιράζονται το ίδιο φυσικό μηχάνημα.
+- Το dashboard ανοίγει μόνο από τον ίδιο υπολογιστή, επίτηδες, γιατί από εκεί γίνονται `FAULT` και `CRASH`. Χωρίς Docker το HTTP API ακούει στο `127.0.0.1`. Στο Docker ακούει σε όλες τις διευθύνσεις του container, αλλά οι θύρες εκτίθενται μόνο στο `127.0.0.1` του υπολογιστή.
+- Το `cluster.sh` θέλει bash, `setsid` και `mkfifo` (Linux, macOS). Στα Windows οι κόμβοι ξεκινούν με Docker ή με την εκτέλεση χωρίς script.
+- Με το `partition.sh`, οι κόμβοι του δεύτερου δικτύου δεν φαίνονται στο dashboard όσο κρατά η διαμέριση.
 - Η πρώτη εκλογή μετά από restart ενός κόμβου είναι ~100 ms πιο αργή (ο κώδικας του gRPC τρέχει για πρώτη φορά στο JVM).
 - Δεν υπάρχουν snapshots / log compaction: το `log.bin` μεγαλώνει συνέχεια και ξαναγράφεται ολόκληρο στον δίσκο.
 - Το `log.bin` δεν έχει checksum (CRC), άρα μια μισογραμμένη εγγραφή δεν ανιχνεύεται.
@@ -352,11 +417,10 @@ java -cp target/classes gr.uop.ds.raft.LinearizabilityChecker logs/history.csv
 
 ## Επόμενα βήματα
 
-1. Docker Compose: κάθε κόμβος σε δικό του container, με `cluster.conf` που έχει ως host το όνομα κάθε υπηρεσίας.
-2. Σφάλματα ανά σύνδεση (π.χ. διαμέριση {1,2} | {3,4,5}).
-3. Integration tests (πτώση leader, διαμέριση, restart) και CRC στο `log.bin`.
-4. Snapshots και log compaction.
-5. Benchmarks με 3/5/7 κόμβους και αυξανόμενο φόρτο, Toxiproxy στο Docker.
+1. Διαμέριση που φαίνεται ολόκληρη στο dashboard, και διακοπές ανά σύνδεση, π.χ. {1,2} | {3,4,5} ή μόνο προς μία κατεύθυνση.
+2. Integration tests (πτώση leader, διαμέριση, restart) και CRC στο `log.bin`.
+3. Snapshots και log compaction.
+4. Benchmarks με 3/5/7 κόμβους και αυξανόμενο φόρτο, Toxiproxy στο Docker.
 
 ---
 

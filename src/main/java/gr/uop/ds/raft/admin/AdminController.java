@@ -38,9 +38,13 @@ public class AdminController {
     private final long startedAt = System.currentTimeMillis(); // one value per process
     private final String clientId = "dashboard-" + System.currentTimeMillis(); // one session per process, like the CLI
     private final AtomicLong seq = new AtomicLong(); // Tomcat runs requests in parallel threads: two clicks must never get the same seq
+    private final String publicHost = System.getProperty("raft.publicHost");   // null: the host of cluster.conf
     // read once at startup, like the node itself: the dashboard asks for it on every reload
     private final List<ClusterMember> members = ClusterConfig.members().stream()
-            .map(m -> new ClusterMember(m.id(), "http://" + m.host() + ":" + m.httpPort()))
+            .map(m -> {
+                String host = publicHost != null ? publicHost : m.host();   // in Docker: an address the browser knows
+                return new ClusterMember(m.id(), "http://" + host + ":" + m.httpPort());
+            })
             .toList();
 
     public AdminController(RaftNode node, FaultInjector faults) {

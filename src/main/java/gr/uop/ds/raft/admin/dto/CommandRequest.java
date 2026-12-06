@@ -1,6 +1,6 @@
 package gr.uop.ds.raft.admin.dto;
 
-/** POST /command request: the command field is just a string of the command we want to sent to raft (GET,PUT,DEL). */
+/** POST /command body: one command as text (PUT, GET, DEL or INCR). */
 public record CommandRequest(String command) {
 
 }

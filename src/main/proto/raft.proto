@@ -44,10 +44,10 @@ message CommandResponse {
 message AppendRequest {
   int64    term           = 1;
   string   leader_id      = 2;   // so the follower sent the clients to the leader
-  int64    prev_log_index = 3;   // "last committed log"
+  int64    prev_log_index = 3;   // its the position before the new entries
   int64    prev_log_term  = 4;
   repeated LogEntry entries = 5; // empty list = heartbeat
-  int64    leader_commit  = 6;   // while is committed
+  int64    leader_commit  = 6;   // its the commitindex of the leader
 }
 
 message AppendResponse {
