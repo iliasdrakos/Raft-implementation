@@ -1,0 +1,75 @@
+# 5 Raft nodes, one container each, all from the same image.
+#   start:      docker compose up --build
+#   dashboard:  http://127.0.0.1:8081/dashboard.html
+#   stop:       Ctrl+C, or docker compose down     (down -v also deletes the data of every node)
+
+x-node: &node                     # what every node has in common; each service below takes it with <<: *node
+  build: .
+  image: raft-kv
+  environment:
+    JAVA_TOOL_OPTIONS: >-
+      -Xmx256m -XX:+UseSerialGC
+      -Draft.config=cluster.conf
+      -Draft.httpAddress=0.0.0.0
+      -Draft.publicHost=127.0.0.1
+      -Draft.heartbeat=100
+      -Draft.color=false
+      -Dsun.net.inetaddr.ttl=1
+    TZ: Europe/Athens             # the logs in our time
+    LOGGING_LEVEL_IO_GRPC: ERROR  # our own PEER lines already say who is reachable          
+  mem_limit: 400m                 # like -Xmx in cluster.sh: a node cannot take the memory of the others
+  stdin_open: true                # "docker attach" can type commands into the node
+
+services:
+  tripoli:
+    <<: *node
+    container_name: tripoli
+    command: ["tripoli"]
+    ports: ["127.0.0.1:8081:8081"]   # only this computer can open the dashboard (and FAULT / CRASH)
+    volumes: ["tripoli-data:/app/data"]
+    networks:
+      default:
+        mac_address: "02:00:00:00:00:01"
+  nafplio:
+    <<: *node
+    container_name: nafplio
+    command: ["nafplio"]
+    ports: ["127.0.0.1:8082:8082"]
+    volumes: ["nafplio-data:/app/data"]
+    networks:
+      default:
+        mac_address: "02:00:00:00:00:02"
+  kalamata:
+    <<: *node
+    container_name: kalamata
+    command: ["kalamata"]
+    ports: ["127.0.0.1:8083:8083"]
+    volumes: ["kalamata-data:/app/data"]
+    networks:
+      default:
+        mac_address: "02:00:00:00:00:03"
+  sparti:
+    <<: *node
+    container_name: sparti
+    command: ["sparti"]
+    ports: ["127.0.0.1:8084:8084"]
+    volumes: ["sparti-data:/app/data"]
+    networks:
+      default:
+        mac_address: "02:00:00:00:00:04"
+  korinthos:
+    <<: *node
+    container_name: korinthos
+    command: ["korinthos"]
+    ports: ["127.0.0.1:8085:8085"]
+    volumes: ["korinthos-data:/app/data"]
+    networks:
+      default:
+        mac_address: "02:00:00:00:00:05"
+
+volumes:                          # one disk per node: state.txt and log.bin survive a restart of the container
+  tripoli-data:
+  nafplio-data:
+  kalamata-data:
+  sparti-data:
+  korinthos-data:
