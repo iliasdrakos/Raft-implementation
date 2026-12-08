@@ -262,7 +262,7 @@ async function poll() {
   await Promise.all(NODES.map(async n => {
     try {
       const s = await getJson(n.url + '/status');
-      view[n.id] = { reachable: true, status: s.status, faults: s.faults, startedAt: s.startedAt };
+      view[n.id] = { reachable: true, status: s.status, faults: s.faults, delayMs: s.delayMs || 0, startedAt: s.startedAt };
     } catch (e) {
       view[n.id] = { ...(view[n.id] || {}), reachable: false };   // keep the last status, but mark it as old
     }
@@ -270,6 +270,25 @@ async function poll() {
   const flows = traffic();
   render();
   sendDots(flows);
+  watchOrigin();
+}
+
+// The node that served this page. If it stops answering, the page moves to the
+// next node of the list that answers, so the page and a reload keep working.
+let originDownPolls = 0;
+function watchOrigin() {
+  const i = NODES.findIndex(n => n.url === location.origin);
+  if (i < 0) return;                                   // the page did not come from a node of the list
+  if (view[NODES[i].id]?.reachable !== false) { originDownPolls = 0; return; }
+  if (++originDownPolls < 3) return;                   // 3 polls (~1.2 s): one lost poll is not a crash
+  for (let k = 1; k < NODES.length; k++) {
+    const next = NODES[(i + k) % NODES.length];
+    if (view[next.id]?.reachable) {
+      out(`${NODES[i].id} (the node of this page) does not answer: moving to ${next.id}`, 'err');
+      location.replace(next.url + location.pathname + location.search + location.hash);
+      return;
+    }
+  }
 }
 
 // the events of all nodes, merged by time
@@ -411,12 +430,15 @@ const pairKey = (a, b) => [a, b].sort().join('-');
 
 function sendDots(flows) {
   if (document.hidden) { for (const k in pending) pending[k] = 0; return; }   // do not pile up dots
-  const now = Date.now(), duration = 380 * SLOW, gap = duration / DOTS_ON_LINE;
+  const now = Date.now();
   for (const f of flows) pending[f.from + '>' + f.to] = (pending[f.from + '>' + f.to] || 0) + f.n;
   for (const key in pending) {
     const [from, to] = key.split('>');
     // a dot only travels on a line that is drawn; no line, no dot
     if (!liveEdges.has(pairKey(from, to)) || pending[key] === 0) { pending[key] = 0; continue; }
+    // a FAULT delay on either end makes the line slower by as many ms (times SLOW, like the rest)
+    const slowBy = Math.max(view[from]?.delayMs || 0, view[to]?.delayMs || 0);
+    const duration = (380 + slowBy) * SLOW, gap = duration / DOTS_ON_LINE;
     // how many dots can leave before the next poll, keeping `gap` between them
     const start = Math.max(now, nextEmit[key] || 0);
     const slots = Math.ceil((now + POLL_MS - start) / gap);
@@ -686,9 +708,10 @@ function drawCluster() {
     if (name.textContent !== text) { name.textContent = text; fitName(name); }
     if (!v || !v.status) { role.textContent = 'no answer'; under.textContent = ''; continue; }
     role.textContent = !v.reachable ? 'DOWN' : isIsolated(v) ? 'ISOLATED' : v.status.role;
-    under.textContent = G.short   // a shorter line, so neighbors on the ring do not overlap
+    under.textContent = (G.short   // a shorter line, so neighbors on the ring do not overlap
         ? 'T' + v.status.term + ' · ' + v.status.lastLogIndex + '/' + v.status.commitIndex
-        : 'T' + v.status.term + ' · log ' + v.status.lastLogIndex + ' · c ' + v.status.commitIndex;
+        : 'T' + v.status.term + ' · log ' + v.status.lastLogIndex + ' · c ' + v.status.commitIndex)
+        + (v.delayMs > 0 ? ' · +' + v.delayMs + ' ms' : '');   // FAULT delay
   }
 }
 
@@ -990,6 +1013,7 @@ sash('sash-panel', '--panel-h', e => clamp(window.innerHeight - 22 - e.clientY, 
 
 // find the nodes, then build everything that depends on them
 // the nodes can be the default ones that we used until now or we have a .conf and we read it to make our own nodes.
+const NODES_KEY = 'raft.nodes';   // the last list of nodes this origin gave us, for when it is down
 async function discover() {
   const given = new URLSearchParams(location.search).get('nodes');
   if (given) {
@@ -1001,18 +1025,30 @@ async function discover() {
   try {
     // the node of this page answers from cluster.conf: [{id, url}, ...] in the order of the file
     const members = await getJson(location.origin + '/cluster');
-    return members.map(m => {
+    const nodes = members.map(m => {
       const url = new URL(m.url);
       if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') url.hostname = location.hostname;
       return { id: m.id, url: url.origin };
     });
+    try { localStorage.setItem(NODES_KEY, JSON.stringify(nodes)); } catch (e) { /* not remembered */ }
+    return nodes;
   } catch (e) {
+    // the node of this page is down (an F5 after its crash): the page came from the service worker,
+    // so we use the nodes we saw last time, and watchOrigin moves us to one that answers
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(NODES_KEY)); } catch (e2) { /* none */ }
+    if (Array.isArray(saved) && saved.length) {
+      out('this page\'s node does not answer: using the nodes we saw last time', 'err');
+      return saved;
+    }
     out('could not ask this page\'s node for the cluster (' + e.message + '): using node1..node3', 'err');
     return [1, 2, 3].map(k => ({ id: 'node' + k, url: 'http://127.0.0.1:' + (8080 + k) }));
   }
 }
 
 async function init() {
+  // keeps a copy of this page in the browser, so an F5 on a crashed node still opens it
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* no copy: F5 needs the node */ });
   applyLayout();
   NODES = await discover();
   // the node column of the timeline is as wide as the longest name

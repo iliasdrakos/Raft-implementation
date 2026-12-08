@@ -34,7 +34,8 @@
 | Fault injection από το terminal (`FAULT isolate / drop / delay / noreply`, `CRASH`) | Ολοκληρώθηκε |
 | **Dashboard** στον browser (Spring Boot): κόμβοι, μηνύματα, timeline, εντολές και σφάλματα με κλικ | Ολοκληρώθηκε |
 | Ρυθμιζόμενο cluster από αρχείο (`cluster.conf`: δικά σου ονόματα, hosts και θύρες), πειράματα με 5 κόμβους | Ολοκληρώθηκε |
-| Όλο το cluster από **ένα** terminal (`cluster.sh`): build, εκκίνηση, εντολές, logs ανά κόμβο | Ολοκληρώθηκε |
+| Όλο το cluster από **ένα** terminal: build, εκκίνηση, εντολές, logs ανά κόμβο | Ολοκληρώθηκε |
+| Το `docker-compose.yml` παράγεται από το `cluster.docker.conf` | Ολοκληρώθηκε |
 | Ζεστά gRPC channels: ένας κόμβος που κάνει restart φαίνεται στους άλλους μέσα σε 1 s | Ολοκληρώθηκε |
 | **Docker Compose**: κάθε κόμβος σε δικό του container, με δικό του volume για τα δεδομένα | Ολοκληρώθηκε |
 | Διαμέριση δικτύου στο Docker (`partition.sh`: μερικοί κόμβοι μεταφέρονται σε δεύτερο δίκτυο) | Ολοκληρώθηκε |
@@ -114,7 +115,8 @@
 - τους κόμβους με τον ρόλο, το term, το log και το commit τους, και τα μηνύματα ανάμεσά τους (με επιλογή αργής κίνησης, μόνο στην οθόνη)·
 - για τον επιλεγμένο κόμβο: ψήφο, τελευταία εκλογή και τι ξέρει για κάθε peer·
 - **Timeline** με τα γεγονότα όλων των κόμβων σε μία σειρά, και **Terminal** για εντολές (`PUT x 5`, `GET x`, ...)·
-- σφάλματα με δεξί κλικ σε κόμβο: `Isolate`, `Drop %`, `Delay`, `NoReply`, `Off`, `Crash`.
+- σφάλματα με δεξί κλικ σε κόμβο: `Isolate`, `Drop %`, `Delay`, `NoReply`, `Off`, `Crash`. Με `Delay`, οι κουκκίδες στις γραμμές του κόμβου αργούν όσο το delay, και κάτω από τον κόμβο γράφει `+50 ms`·
+- αν σταματήσει να απαντά ο κόμβος από τον οποίο άνοιξε η σελίδα η σελίδα μεταφέρεται μόνη της στον επόμενο κόμβο που απαντά. Αυτό ισχύει και με F5: ένας service worker (`sw.js`) κρατά αντίγραφο της σελίδας στον browser, οπότε η σελίδα ανοίγει ακόμα κι όταν ο κόμβος της έχει πέσει, και μεταφέρεται.
 
 API ανά κόμβο: `GET /status`, `GET /events?after=N`, `GET /cluster`, `POST /fault`, `POST /command`, `POST /crash`.
 
@@ -134,6 +136,7 @@ raft-kv/
 ├── pom.xml
 ├── cluster.conf                         τα μέλη του cluster: όνομα, host, θύρα gRPC, θύρα HTTP
 ├── cluster.sh                           όλο το cluster από ένα terminal
+├── docker.sh                            γράφει το docker-compose.yml από το cluster.docker.conf
 ├── Dockerfile                           image ενός κόμβου
 ├── docker-compose.yml                   οι 5 κόμβοι ως containers, ο καθένας με δικό του volume
 ├── cluster.docker.conf                  το cluster.conf μέσα στο Docker
@@ -156,6 +159,7 @@ raft-kv/
 │   ├── LinearizabilityChecker.java      checker linearizability (Wing & Gong + Lowe)
 │   └── admin/                           HTTP API του dashboard (DashboardServer, AdminController, dto/)
 ├── src/main/resources/static/dashboard.html   η σελίδα του dashboard
+├── src/main/resources/static/sw.js           κρατά αντίγραφο της σελίδας στον browser (F5 σε κόμβο που έπεσε)
 └── src/test/java/gr/uop/ds/raft/
     ├── RaftLogTest.java                 14 tests
     ├── KvStoreTest.java                 6 tests
@@ -196,30 +200,24 @@ korinthos   127.0.0.1   50055   8085
 
 Το `cluster.sh` κάνει για το project ό,τι ένα `Makefile` για ένα πρόγραμμα σε C: μία εντολή για κάθε δουλειά. Η πρώτη φορά θέλει `chmod +x cluster.sh`.
 
+Κάθε εντολή κάνει τη δουλειά της και **επιστρέφει στο bash**. Εξαίρεση είναι το `start` και το `logs`, που μένουν και δείχνουν τα logs (Ctrl+C σταματά μόνο την προβολή· οι κόμβοι συνεχίζουν).
+
 | Εντολή | Τι κάνει |
 |---|---|
-| `./cluster.sh build` | Μόνο compile (`mvn compile` και η λίστα με τα jars). Δεν ξεκινά κόμβους. |
-| `./cluster.sh start` | Build, εκκίνηση **όλων** των κόμβων του `cluster.conf`, αναμονή μέχρι να απαντήσουν όλοι, και μετά μένει ανοιχτό για εντολές (πίνακας παρακάτω) |
-| `./cluster.sh status` | Ποιοι κόμβοι τρέχουν, με PID και διεύθυνση |
+| `./cluster.sh start` | Build, εκκίνηση **όλων** των κόμβων του `cluster.conf` στο παρασκήνιο, αναμονή μέχρι να απαντήσουν όλοι, και μετά δείχνει τα logs όλων |
+| `./cluster.sh start <όνομα>` | Ξεκινά ξανά έναν κόμβο, π.χ. μετά από crash |
 | `./cluster.sh stop [όνομα]` | Κανονικός τερματισμός όλων ή ενός κόμβου (όχι crash) |
-| `./cluster.sh start-node <όνομα>` | Ξεκινά ξανά έναν κόμβο, π.χ. μετά από `Crash` στο dashboard |
-| `./cluster.sh cmd <όνομα> ΕΝΤΟΛΗ` | Στέλνει μια εντολή σε έναν κόμβο και δείχνει το log του (Ctrl+C σταματά μόνο την προβολή) |
+| `./cluster.sh crash <όνομα>` | Σκοτώνει έναν κόμβο αμέσως (`kill -9`), όπως το `Crash` του dashboard |
+| `./cluster.sh status` | Ποιοι κόμβοι τρέχουν, με PID και διεύθυνση |
+| `./cluster.sh cmd <όνομα> ΕΝΤΟΛΗ` | Η εντολή πάει στον κόμβο σαν να γράφτηκε στο δικό του terminal, π.χ. `cmd tripoli STATUS`, `cmd sparti BENCH 500`. Τυπώνει την απάντηση του κόμβου και επιστρέφει. |
 | `./cluster.sh logs [όνομα]` | Παρακολούθηση των logs όλων ή ενός κόμβου |
 | `./cluster.sh clean` | Σταματά τους κόμβους και σβήνει `data/` και `logs/`: εντελώς νέο cluster |
+| `./cluster.sh build` | Μόνο compile (`mvn compile` και η λίστα με τα jars). Δεν ξεκινά κόμβους. |
 | `./cluster.sh` | Βοήθεια |
 
-Οι `status`, `stop`, `start-node`, `cmd` και `logs` δίνονται από **δεύτερο** terminal, ενώ το πρώτο τρέχει το `start`.
+Οι κόμβοι τρέχουν σε δικό τους session (`setsid`): συνεχίζουν και όταν κλείσει το terminal, ώσπου να δώσεις `./cluster.sh stop`.
 
-Μετά το `./cluster.sh start`, στο ίδιο terminal:
-
-| Πληκτρολογείς | Τι γίνεται |
-|---|---|
-| `<όνομα> ΕΝΤΟΛΗ` | Η εντολή πάει στον κόμβο, σαν να γράφτηκε στο δικό του terminal, π.χ. `tripoli STATUS`, `sparti BENCH 500`, `nafplio CRASH` |
-| `start <όνομα>` / `stop <όνομα>` | Εκκίνηση / κανονικός τερματισμός ενός κόμβου |
-| `status` | Ποιοι κόμβοι τρέχουν |
-| `quit` (ή Ctrl+C, Ctrl+D) | Σταματά όλους τους κόμβους |
-
-**Logs:** η έξοδος κάθε κόμβου περνά από `tee`. Φαίνεται στο terminal (κάθε γραμμή ξεκινά με `[όνομα]`) και γράφεται **ταυτόχρονα** στο `logs/<όνομα>.log`. Σε κάθε εκκίνηση το αρχείο συνεχίζει (δεν σβήνεται) με μια γραμμή `===== <ώρα> start <όνομα> =====`.
+**Logs:** η έξοδος κάθε κόμβου γράφεται στο `logs/<όνομα>.log`. Σε κάθε εκκίνηση το αρχείο συνεχίζει (δεν σβήνεται) με μια γραμμή `===== <ώρα> start <όνομα> =====`. Το `cmd` δείχνει μόνο την απάντηση της εντολής, όχι τα γεγονότα (τις γραμμές που αρχίζουν με ώρα).
 
 **Μνήμη:** κάθε κόμβος είναι ξεχωριστή JVM. Το script βάζει όριο `-Xmx256m -XX:+UseSerialGC`. Χωρίς όριο, με 5 JVM στο ίδιο μηχάνημα η RAM γεμίζει, το σύστημα πάει σε swap και οι κόμβοι αρχίζουν να μοιάζουν νεκροί ο ένας στον άλλον.
 
@@ -249,31 +247,37 @@ MAVEN_OPTS="-Xmx256m -XX:+UseSerialGC" mvn -q exec:java "-Dexec.mainClass=gr.uop
 
 ### 4. Με Docker Compose
 
-Χρειάζεται μόνο **Docker** (σε Windows και macOS το Docker Desktop). Το compile γίνεται μέσα στο image, άρα δεν χρειάζονται Java και Maven στον υπολογιστή. Κάθε κόμβος τρέχει σε δικό του container, με δική του διεύθυνση δικτύου, και οι κόμβοι βρίσκουν ο ένας τον άλλον με το **όνομα** της υπηρεσίας.
+Χρειάζεται μόνο **Docker** (σε Windows και macOS το Docker Desktop, και Git Bash για το `docker.sh`). Το compile γίνεται μέσα στο image, άρα δεν χρειάζονται Java και Maven στον υπολογιστή. Κάθε κόμβος τρέχει σε δικό του container, με δική του διεύθυνση δικτύου, και οι κόμβοι βρίσκουν ο ένας τον άλλον με το **όνομα** της υπηρεσίας.
+
+Οι κόμβοι γράφονται **μόνο** στο `cluster.docker.conf`. Το `docker.sh` γράφει από αυτό το `docker-compose.yml` (μία υπηρεσία ανά γραμμή), και όλα τα υπόλοιπα γίνονται με το `docker compose`. Η πρώτη φορά θέλει `chmod +x docker.sh`.
 
 ```bash
-docker compose up --build
+./docker.sh                      # docker-compose.yml από το cluster.docker.conf (ξανά, όποτε αλλάζεις κόμβους)
+docker compose up -d --build     # build και εκκίνηση όλων στο παρασκήνιο, επιστρέφει στο bash
+docker compose logs -f           # τα logs όλων (Ctrl+C σταματά μόνο την προβολή)
 ```
 
-Η εντολή φτιάχνει το image, ξεκινά τους 5 κόμβους και δείχνει τα logs όλων στο terminal, με το όνομα του κόμβου μπροστά σε κάθε γραμμή. Dashboard: `http://127.0.0.1:8081/dashboard.html` (ή οποιαδήποτε θύρα από 8081 έως 8085).
+Dashboard: `http://127.0.0.1:Http_Θύρα_που_έβαλες_στο_conf/dashboard.html`.
 
 | Εντολή | Τι κάνει |
 |---|---|
-| `docker compose up --build` | Build και εκκίνηση όλων. Το Ctrl+C σταματά όλους τους κόμβους. |
-| `docker compose up -d` | Εκκίνηση στο παρασκήνιο, χωρίς logs στο terminal |
-| `docker compose logs -f [όνομα]` | Τα logs όλων ή ενός κόμβου |
+| `./docker.sh` | Γράφει το `docker-compose.yml` από το `cluster.docker.conf`. Για άλλο αρχείο: `CONF=cluster7.docker.conf ./docker.sh` |
+| `docker compose up -d --build` | Build και εκκίνηση όλων στο παρασκήνιο· επιστρέφει στο bash |
+| `docker compose logs -f [όνομα]` | Τα logs όλων ή ενός κόμβου. Το Ctrl+C σταματά μόνο την προβολή. |
+| `docker compose ps` | Ποιοι κόμβοι τρέχουν |
 | `docker compose stop <όνομα>` | Κανονικός τερματισμός ενός κόμβου |
-| `docker compose start <όνομα>` | Ξεκινά ξανά έναν κόμβο, π.χ. μετά από `Crash` στο dashboard. Τα δεδομένα του παραμένουν. |
+| `docker compose kill <όνομα>` | Crash: το container σκοτώνεται αμέσως (SIGKILL) |
+| `docker compose start <όνομα>` | Ξεκινά ξανά έναν κόμβο. Τα δεδομένα του παραμένουν. |
 | `docker compose down` | Σταματά και σβήνει τα containers. Τα δεδομένα (volumes) **μένουν**: στο επόμενο `up` οι κόμβοι συνεχίζουν από το term και το log που είχαν. |
 | `docker compose down -v` | Το ίδιο, αλλά σβήνει και τα δεδομένα: εντελώς νέο cluster από το term 0 |
 
-Οι εντολές προς έναν κόμβο (`PUT`, `STATUS`, `FAULT ...`) δίνονται από το **Terminal** του dashboard. Εναλλακτικά, μπορείς να συνδεθείς στο terminal του ίδιου του κόμβου με `docker attach --sig-proxy=false <όνομα>` (στο Git Bash: `winpty docker attach --sig-proxy=false <όνομα>`). Το Ctrl+C αποσυνδέει χωρίς να σταματήσει τον κόμβο.
+Οι εντολές προς έναν κόμβο δίνονται και από το **Terminal** του dashboard. Εναλλακτικά, μπορείς να συνδεθείς στο terminal του ίδιου του κόμβου με `docker attach --sig-proxy=false <όνομα>` (στο Git Bash: `winpty docker attach --sig-proxy=false <όνομα>`). Το Ctrl+C αποσυνδέει χωρίς να σταματήσει τον κόμβο.
 
 **Τα αρχεία:**
 
 - `Dockerfile`: δύο στάδια. Στο πρώτο (`maven:3.9-eclipse-temurin-21`) γίνεται το compile. Το `pom.xml` αντιγράφεται πρώτο, ώστε οι βιβλιοθήκες να κατεβαίνουν μόνο όταν αλλάζει. Στο δεύτερο (`eclipse-temurin:21-jre`) μπαίνουν μόνο οι κλάσεις, τα jars και το `cluster.docker.conf`.
 - `cluster.docker.conf`: ίδια μορφή με το `cluster.conf`, αλλά ο host είναι το όνομα της υπηρεσίας (`tripoli tripoli 50051 8081`). Όλοι οι κόμβοι ακούν gRPC στην 50051, γιατί ο καθένας έχει δική του διεύθυνση. Οι θύρες HTTP διαφέρουν, για να εκτεθούν στον υπολογιστή χωρίς σύγκρουση.
-- `docker-compose.yml`: οι κοινές ρυθμίσεις γράφονται μία φορά (`x-node`), και κάθε κόμβος προσθέτει το όνομά του, τη θύρα HTTP, το volume του και τη MAC του.
+- `docker-compose.yml`: **το γράφει το `docker.sh`** από το `cluster.docker.conf`, μην το αλλάζεις με το χέρι. Οι κοινές ρυθμίσεις γράφονται μία φορά (`x-node`), και κάθε κόμβος προσθέτει το όνομά του, τη θύρα HTTP, το volume του και τη MAC του. Το `cluster.docker.conf` μπαίνει σε κάθε container ως `cluster.conf` (bind mount), οπότε για νέο κόμβο δεν χρειάζεται νέο image. Το `name: raft-kv` κρατά το όνομα του δικτύου `raft-kv_default` όπως κι αν λέγεται ο φάκελος (το χρειάζεται το `partition.sh`).
 
 **Ρυθμίσεις του compose και γιατί υπάρχουν:**
 
@@ -288,7 +292,7 @@ docker compose up --build
 | `LOGGING_LEVEL_IO_GRPC: ERROR` | Χωρίς αυτό, το gRPC γεμίζει τα logs με προειδοποιήσεις όσο ένας κόμβος είναι κάτω. |
 | `TZ: Europe/Athens` | Οι ώρες στα logs είναι ίδιες με την ώρα του υπολογιστή. |
 
-Για άλλον αριθμό κόμβων αλλάζεις το `cluster.docker.conf` **και** τις υπηρεσίες στο `docker-compose.yml` (μία υπηρεσία ανά γραμμή του αρχείου).
+Για άλλον αριθμό κόμβων αλλάζεις **μόνο** το `cluster.docker.conf`, και μετά `./docker.sh` και `docker compose up -d --build`.
 
 **Στο Git Bash των Windows:** μια διαδρομή που αρχίζει με `/` μετατρέπεται σε διαδρομή των Windows πριν φτάσει στο container. Γράψε `//` στην αρχή (π.χ. `docker compose exec tripoli cat //proc/net/arp`) ή βάλε `MSYS_NO_PATHCONV=1` πριν από την εντολή.
 
@@ -366,7 +370,7 @@ timing: heartbeat=100 ms, election timeout=1500-3000 ms, pre-vote=on, check-quor
 | `unsafeReads=true` | defaults | Τοπική ανάγνωση μόνο στον leader | linearizable όσο ο leader είναι σταθερός, άρα **δεν** αρκεί ως αρνητικό τεστ |
 | `unsafeReads=true` | `readAnyNode=true` | **Αρνητικό τεστ** | **VIOLATION** |
 
-**Εντολές στο terminal κάθε κόμβου** (με το `cluster.sh`: `<όνομα> ΕΝΤΟΛΗ`, π.χ. `tripoli PUT x 5`):
+**Εντολές στο terminal κάθε κόμβου** (με το `cluster.sh`: `./cluster.sh cmd <όνομα> ΕΝΤΟΛΗ`, π.χ. `./cluster.sh cmd tripoli PUT x 5`):
 
 | Εντολή | Τι κάνει |
 |---|---|
@@ -381,7 +385,7 @@ timing: heartbeat=100 ms, election timeout=1500-3000 ms, pre-vote=on, check-quor
 | `BENCH [n]` / `BENCHGET [n]` | n εγγραφές / n εγγραφές και αναγνώσεις στη σειρά, με latency και throughput |
 | `FAULT isolate [s]` | Απομόνωση του κόμβου (όλα τα RPC προς και από αυτόν χάνονται) |
 | `FAULT drop N` | Χάνεται το N% των RPC |
-| `FAULT delay MS` | Καθυστέρηση κάθε RPC που φτάνει στον κόμβο |
+| `FAULT delay MS` | Καθυστέρηση κάθε RPC προς ή από τον κόμβο. Τα εξερχόμενα ξεκινούν MS αργότερα· αν το MS ξεπερνά το deadline (300 ms), λήγουν με `DEADLINE_EXCEEDED` |
 | `FAULT noreply` | Τα RPC του κόμβου φτάνουν, αλλά οι απαντήσεις προς αυτόν χάνονται |
 | `FAULT off` | Τέλος των σφαλμάτων |
 | `CRASH` | Άμεσος τερματισμός της διεργασίας (σαν διακοπή ρεύματος) |
@@ -398,7 +402,7 @@ mvn -q exec:java "-Dexec.mainClass=gr.uop.ds.raft.RaftClient" "-Dexec.args=5 30 
 java -cp target/classes gr.uop.ds.raft.LinearizabilityChecker logs/history.csv
 ```
 
-Με `"-Dclient.readAnyNode=true"` κάθε GET πηγαίνει σε τυχαίο κόμβο και όχι στον leader. Όταν οι κόμβοι τρέχουν με `-Draft.unsafeReads=true`, αυτό είναι το αρνητικό τεστ, όπου ο checker πρέπει να βρει παραβιάσεις. Ο client διαβάζει το **ίδιο** `cluster.conf` με τους κόμβους. Κατά τη διάρκεια του run μπορείς να ρίχνεις σφάλματα από το terminal του `cluster.sh` (π.χ. `tripoli CRASH`, `nafplio FAULT isolate 5`) ή από το dashboard.
+Με `"-Dclient.readAnyNode=true"` κάθε GET πηγαίνει σε τυχαίο κόμβο και όχι στον leader. Όταν οι κόμβοι τρέχουν με `-Draft.unsafeReads=true`, αυτό είναι το αρνητικό τεστ, όπου ο checker πρέπει να βρει παραβιάσεις. Ο client διαβάζει το **ίδιο** `cluster.conf` με τους κόμβους. Κατά τη διάρκεια του run μπορείς να ρίχνεις σφάλματα από δεύτερο terminal (π.χ. `./cluster.sh crash tripoli`, `./cluster.sh cmd nafplio FAULT isolate 5`) ή από το dashboard.
 
 ---
 

@@ -8,8 +8,6 @@
   <version>1.0-SNAPSHOT</version>
 
   <name>raft-kv</name>
-  <!-- link 
-  <url>http://www.example.com</url>-->
 
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
@@ -28,7 +26,7 @@
         <type>pom</type>
         <scope>import</scope>
       </dependency>
-      <!-- versions of every Spring Boot library (same version as in the course lab) -->
+      <!-- versions of every Spring Boot library-->
       <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-dependencies</artifactId>
@@ -133,6 +131,19 @@
     </pluginManagement>
 
     <plugins>
+      <!-- the extension above sets os.detected.classifier for mvn. The Maven inside VS Code (m2e)
+           does not run extensions, so it runs here as a plugin too, before protoc needs it -->
+      <plugin>
+        <groupId>kr.motd.maven</groupId>
+        <artifactId>os-maven-plugin</artifactId>
+        <version>1.7.1</version>
+        <executions>
+          <execution>
+            <phase>initialize</phase>
+            <goals><goal>detect</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
           <groupId>org.xolstice.maven.plugins</groupId>
           <artifactId>protobuf-maven-plugin</artifactId>
