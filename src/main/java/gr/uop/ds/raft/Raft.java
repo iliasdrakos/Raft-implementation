@@ -35,7 +35,7 @@ public class Raft {
      * @param args args[0] is the id of this node (default is "node1")
      */
     public static void main(String[] args) throws Exception {
-        // The JVM remembers a FAILED name lookup for 10 s.
+        // The JVM remembers a failed name lookup for 10 s.
         // In Docker a restarted container is missing from DNS for a moment
         // It must run before the first lookup, because the JVM reads it once.
         java.security.Security.setProperty("networkaddress.cache.negative.ttl", "0");
@@ -190,10 +190,11 @@ public class Raft {
                     case "drop" -> faults.drop(Integer.parseInt(f[1]));
                     case "delay" -> faults.delay(Long.parseLong(f[1]));
                     case "noreply" -> faults.dropReplies();   // FAULT noreply
-                    default -> System.out.println("usage: FAULT [isolate [seconds] | drop <percent> | delay <ms> | noreply | off]");
+                    case "partition" -> faults.partition(List.of(f[1].split(",")));   // FAULT partition sparti,korinthos
+                    default -> System.out.println("usage: FAULT [isolate [seconds] | drop <percent> | delay <ms> | noreply | partition <peer,peer> | off]");
                 }
             } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
-                System.out.println("usage: FAULT [isolate [seconds] | drop <percent> | delay <ms> | noreply | off]");
+                System.out.println("usage: FAULT [isolate [seconds] | drop <percent> | delay <ms> | noreply | partition <peer,peer> | off]");
             }
         }
         System.out.println("[" + nodeId + "] faults: " + faults.describe());
@@ -304,7 +305,7 @@ public class Raft {
                 RETRY                                the last command again, with the same seq
                 STATUS | LOG | EVENTS | STATS [reset]
                 BENCH [n] | BENCHGET [n]
-                FAULT isolate [s] | drop N | delay MS | noreply | off
+                FAULT isolate [s] | drop N | delay MS | noreply | partition a,b,... | off
                 CRASH
                 PREVOTE on|off | VERBOSE on|off | HELP""");    
     }

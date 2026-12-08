@@ -38,7 +38,7 @@
 | Το `docker-compose.yml` παράγεται από το `cluster.docker.conf` | Ολοκληρώθηκε |
 | Ζεστά gRPC channels: ένας κόμβος που κάνει restart φαίνεται στους άλλους μέσα σε 1 s | Ολοκληρώθηκε |
 | **Docker Compose**: κάθε κόμβος σε δικό του container, με δικό του volume για τα δεδομένα | Ολοκληρώθηκε |
-| Διαμέριση δικτύου στο Docker (`partition.sh`: μερικοί κόμβοι μεταφέρονται σε δεύτερο δίκτυο) | Ολοκληρώθηκε |
+| Διαμέριση δικτύου στο Docker | Ολοκληρώθηκε |
 | Διαμέριση που φαίνεται ολόκληρη στο dashboard, και διακοπές ανά σύνδεση | Επόμενο |
 | Integration tests, CRC στο `log.bin` | Προγραμματισμένο |
 | Snapshots / log compaction, benchmarks 3/5/7 κόμβων | Προγραμματισμένο |
@@ -116,7 +116,8 @@
 - για τον επιλεγμένο κόμβο: ψήφο, τελευταία εκλογή και τι ξέρει για κάθε peer·
 - **Timeline** με τα γεγονότα όλων των κόμβων σε μία σειρά, και **Terminal** για εντολές (`PUT x 5`, `GET x`, ...)·
 - σφάλματα με δεξί κλικ σε κόμβο: `Isolate`, `Drop %`, `Delay`, `NoReply`, `Off`, `Crash`. Με `Delay`, οι κουκκίδες στις γραμμές του κόμβου αργούν όσο το delay, και κάτω από τον κόμβο γράφει `+50 ms`·
-- αν σταματήσει να απαντά ο κόμβος από τον οποίο άνοιξε η σελίδα η σελίδα μεταφέρεται μόνη της στον επόμενο κόμβο που απαντά. Αυτό ισχύει και με F5: ένας service worker (`sw.js`) κρατά αντίγραφο της σελίδας στον browser, οπότε η σελίδα ανοίγει ακόμα κι όταν ο κόμβος της έχει πέσει, και μεταφέρεται.
+- **διαμερισμός δικτύου:** `⚔ Split the cluster…` στα Presets, π.χ. `tripoli, nafplio, sparti`· οι υπόλοιποι γίνονται η άλλη πλευρά, και το `✚ Heal all` τον αίρει. Κάθε σελίδα δείχνει την πλευρά του **δικού της** κόμβου: στο `:8081` (tripoli) η πλειοψηφία με τον leader της, στο `:8083` (kalamata) η μειοψηφία χωρίς leader. Οι κόμβοι της άλλης πλευράς μένουν στη σελίδα, θαμποί, στο πλαίσιο `✂ other side` δεξιά· με κλικ σε έναν από αυτούς, τα στοιχεία του έχουν σύνδεσμο «open its dashboard» για τη σελίδα της δικής του πλευράς. Τα RPC κόβονται μέσα στον κόμβο (`FaultInjector`), οπότε το HTTP του dashboard δουλεύει κανονικά προς όλους·
+- αν σταματήσει να απαντά ο κόμβος από τον οποίο άνοιξε η σελίδα η σελίδα μεταφέρεται μόνη της στον επόμενο κόμβο που απαντά. Αυτό ισχύει και με F5: ένας service worker κρατά αντίγραφο της σελίδας στον browser, οπότε η σελίδα ανοίγει ακόμα κι όταν ο κόμβος της έχει πέσει, και μεταφέρεται.
 
 API ανά κόμβο: `GET /status`, `GET /events?after=N`, `GET /cluster`, `POST /fault`, `POST /command`, `POST /crash`.
 
@@ -159,7 +160,7 @@ raft-kv/
 │   ├── LinearizabilityChecker.java      checker linearizability (Wing & Gong + Lowe)
 │   └── admin/                           HTTP API του dashboard (DashboardServer, AdminController, dto/)
 ├── src/main/resources/static/dashboard.html   η σελίδα του dashboard
-├── src/main/resources/static/sw.js           κρατά αντίγραφο της σελίδας στον browser (F5 σε κόμβο που έπεσε)
+├── src/main/resources/static/sw.js           κρατά αντίγραφο της σελίδας στον browser
 └── src/test/java/gr/uop/ds/raft/
     ├── RaftLogTest.java                 14 tests
     ├── KvStoreTest.java                 6 tests
@@ -257,7 +258,7 @@ docker compose up -d --build     # build και εκκίνηση όλων στο
 docker compose logs -f           # τα logs όλων (Ctrl+C σταματά μόνο την προβολή)
 ```
 
-Dashboard: `http://127.0.0.1:Http_Θύρα_που_έβαλες_στο_conf/dashboard.html`.
+Dashboard: `http://127.0.0.1:<http_port_που_έχεις_βάλει_στο_conf>/dashboard.html`
 
 | Εντολή | Τι κάνει |
 |---|---|
@@ -387,6 +388,7 @@ timing: heartbeat=100 ms, election timeout=1500-3000 ms, pre-vote=on, check-quor
 | `FAULT drop N` | Χάνεται το N% των RPC |
 | `FAULT delay MS` | Καθυστέρηση κάθε RPC προς ή από τον κόμβο. Τα εξερχόμενα ξεκινούν MS αργότερα· αν το MS ξεπερνά το deadline (300 ms), λήγουν με `DEADLINE_EXCEEDED` |
 | `FAULT noreply` | Τα RPC του κόμβου φτάνουν, αλλά οι απαντήσεις προς αυτόν χάνονται |
+| `FAULT partition a,b` | Διαμερισμός: ο κόμβος δεν στέλνει τίποτα στους `a` και `b`. Για πλήρη διαμερισμό το δίνεις και στις δύο πλευρές |
 | `FAULT off` | Τέλος των σφαλμάτων |
 | `CRASH` | Άμεσος τερματισμός της διεργασίας (σαν διακοπή ρεύματος) |
 | `EVENTS` | Τα 20 τελευταία γεγονότα του κόμβου (τα ίδια που δείχνει το Timeline του dashboard) |

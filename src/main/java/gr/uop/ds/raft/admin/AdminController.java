@@ -30,7 +30,7 @@ import gr.uop.ds.raft.admin.dto.StatusResponse;
  * It only calls public methods of the core; no Raft rule is written here.
  */
 @RestController
-@CrossOrigin // the dashboard page comes from one node and also asks the other two (another port = another origin)
+@CrossOrigin // the dashboard page comes from one node and also asks the other two
 public class AdminController {
 
     private final RaftNode node;
@@ -54,7 +54,7 @@ public class AdminController {
 
     @GetMapping("/status")
     public StatusResponse status() {
-        return new StatusResponse(startedAt, node.snapshot(), faults.describe());
+        return new StatusResponse(startedAt, node.snapshot(), faults.describe(), faults.delayMs(), faults.cutOff());
     }
 
     @GetMapping("/events")
@@ -81,9 +81,12 @@ public class AdminController {
             case "drop" -> faults.drop(required(req));
             case "delay" -> faults.delay(required(req));
             case "noreply" -> faults.dropReplies();
+            case "partition" -> faults.partition(otherSide(req));
             case "off" -> faults.off();
-            default -> throw badRequest("unknown type \"" + req.type() + "\": isolate, drop, delay, noreply or off");
+            default -> throw badRequest("unknown type \"" + req.type() + "\": isolate, drop, delay, noreply, partition or off");
         }
+        // in the node's own terminal (and logs) too, like the FAULT command does
+        System.out.println("[" + node.snapshot().id() + "] faults (from the dashboard): " + faults.describe());
         return status(); // the page sees the new state at once
     }
 
@@ -122,6 +125,17 @@ public class AdminController {
     }
 
     // drop and delay need a number
+    // the peers of a partition must be real members, and not this node
+    private List<String> otherSide(FaultRequest req) {
+        if (req.peers() == null || req.peers().isEmpty()) throw badRequest("partition needs \"peers\": the nodes of the other side");
+        for (String p : req.peers()) {
+            if (p.equals(node.snapshot().id()) || members.stream().noneMatch(m -> m.id().equals(p))) {
+                throw badRequest("\"" + p + "\" is not another member of the cluster");
+            }
+        }
+        return req.peers();
+    }
+
     private static int required(FaultRequest req) {
         if (req.value() == null) throw badRequest("\"" + req.type() + "\" needs a \"value\"");
         return req.value();

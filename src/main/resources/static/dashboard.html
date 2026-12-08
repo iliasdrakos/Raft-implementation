@@ -174,6 +174,7 @@
       <button class="preset" data-preset="crash">💥 Crash the leader</button>
       <button class="preset" data-preset="isolate">✂ Isolate the leader for 5 s</button>
       <button class="preset" data-preset="noreply">🔇 NoReply on the leader</button>
+      <button class="preset" data-preset="split">⚔ Split the cluster…</button>
       <button class="preset" data-preset="heal">✚ Heal all (faults off)</button>
       <p class="hint">A preset finds the leader at the moment you click it.</p>
     </div>
@@ -262,12 +263,14 @@ async function poll() {
   await Promise.all(NODES.map(async n => {
     try {
       const s = await getJson(n.url + '/status');
-      view[n.id] = { reachable: true, status: s.status, faults: s.faults, delayMs: s.delayMs || 0, startedAt: s.startedAt };
+      view[n.id] = { reachable: true, status: s.status, faults: s.faults, delayMs: s.delayMs || 0,
+                     cutOff: s.cutOff || [], startedAt: s.startedAt };
     } catch (e) {
       view[n.id] = { ...(view[n.id] || {}), reachable: false };   // keep the last status, but mark it as old
     }
   }));
   const flows = traffic();
+  updateSides();
   render();
   sendDots(flows);
   watchOrigin();
@@ -368,6 +371,19 @@ document.getElementById('tl-clear').onclick = () => { timeline.length = 0; drawT
 // what the page believes about the cluster
 // A node is alive if it answers us (not because another node says so).
 function isIsolated(v) { return v && v.reachable && v.faults && v.faults.startsWith('ISOLATED'); }
+// partitioned: alive and in the drawing, but it sends nothing to the other side
+function isPartitioned(v) { return v && v.reachable && v.cutOff && v.cutOff.length > 0; }
+
+// Partition: the page shows the side of each node.
+// The nodes of the other side stay in the drawing, apart in the box on the right, marked with ✂.
+let away = new Set();
+function updateSides() {
+  const me = NODES.find(n => n.url === location.origin);
+  const v = me && view[me.id];
+  away = new Set(v && v.reachable ? v.cutOff : []);
+}
+// not in the ring and no witness for the cluster: isolated, or on the other side of a partition
+function offside(id) { return isIsolated(view[id]) || away.has(id); }
 
 // among the reachable, non-isolated nodes that say LEADER, the one with the highest term.
 // A node that still says LEADER in an older term is a stale leader it is shown, but not in the centre.
@@ -375,7 +391,7 @@ function currentLeader() {
   let best = null;
   for (const n of NODES) {
     const v = view[n.id];
-    if (!v || !v.reachable || isIsolated(v) || v.status.role !== 'LEADER') continue;
+    if (!v || !v.reachable || offside(n.id) || v.status.role !== 'LEADER') continue;   // a leader of OUR side
     if (!best || v.status.term > view[best].status.term) best = n.id;
   }
   return best;
@@ -526,7 +542,7 @@ function geometry() {
   main.classList.toggle('compact', compact);
   const top = 34, bottom = compact ? 10 : 30;    // room for the speed buttons and the legend
   // the "isolated" area is a column on the right, on a narrow area a row at the bottom, only while it is needed
-  const nIso = NODES.filter(n => isIsolated(view[n.id])).length;
+  const nIso = NODES.filter(n => offside(n.id)).length;
   let zone = null, areaW = W - 24, areaH = H - top - bottom;
   if (W >= 520) {
     const zw = 120;
@@ -607,8 +623,8 @@ function placeLabel(under, p, outside) {
 function layout() {
   const leader = currentLeader();
   const pos = {};
-  const ring = NODES.filter(n => n.id !== leader && !isIsolated(view[n.id]));
-  const isolated = NODES.filter(n => isIsolated(view[n.id]));
+  const ring = NODES.filter(n => n.id !== leader && !offside(n.id));
+  const isolated = NODES.filter(n => offside(n.id));   // the box on the right: isolated, or the other side
   if (leader) pos[leader] = { x: G.cx, y: G.cy };
   const k = Math.max(ring.length, 1);
   ring.forEach((n, i) => {   // evenly around the centre: 2 -> left and right, 3 -> triangle, 4 -> an X
@@ -663,7 +679,9 @@ function createNodes() {
 
 function drawCluster() {
   // the isolated row of a narrow area comes and goes with the isolated nodes, and changes the space for the ring
-  if (NODES.filter(n => isIsolated(view[n.id])).length !== G.nIso) geometry();
+  if (NODES.filter(n => offside(n.id)).length !== G.nIso) geometry();
+  const nAway = away.size, nIsolated = NODES.filter(n => isIsolated(view[n.id])).length;
+  zoneText.textContent = nAway && nIsolated ? 'isolated · ✂ other side' : nAway ? '✂ other side' : 'isolated';
   const { leader, pos } = layout();
   // leader <-> every follower in the ring.
   // Their look comes from the traffic the page saw: both ways, one way only, or nothing for 1.5 s.
@@ -677,7 +695,7 @@ function drawCluster() {
   }
   if (leader) {
     for (const n of NODES) {
-      if (n.id === leader || !pos[n.id] || isIsolated(view[n.id])) continue;
+      if (n.id === leader || !pos[n.id] || offside(n.id)) continue;
       const out = quietFor(leader, n.id) < 1500, back = quietFor(n.id, leader) < 1500;
       edge(leader, n.id, out && back ? '' : out || back ? 'oneway' : 'silent');
     }
@@ -685,6 +703,7 @@ function drawCluster() {
   // any other pair that exchanged messages recently: elections
   for (const a of NODES) for (const b of NODES) {
     if (a.id >= b.id || drawn.has([a.id, b.id].sort().join('-')) || !pos[a.id] || !pos[b.id]) continue;
+    if (away.has(a.id) || away.has(b.id)) continue;   // the other side: what it does is on its own page
     if (quietFor(a.id, b.id) < 1500 || quietFor(b.id, a.id) < 1500) edge(a.id, b.id, 'election');
   }
   liveEdges = drawn;   // the dots read this: a dot on a pair without a line stops and fades out
@@ -693,22 +712,28 @@ function drawCluster() {
     noLeader.textContent = '';
   } else {
     // as long as the connected nodes say; an isolated node is not a witness for the rest of the cluster
-    const ms = Math.max(0, ...NODES.map(n => view[n.id]?.reachable && !isIsolated(view[n.id]) ? view[n.id].status.leaderlessMs : 0));
+    const ms = Math.max(0, ...NODES.map(n => view[n.id]?.reachable && !offside(n.id) ? view[n.id].status.leaderlessMs : 0));
     noLeader.textContent = 'no leader · ' + (ms / 1000).toFixed(1) + ' s';
+    // two nodes on the ring sit left and right of the centre: the text goes above their line
+    const onRing = NODES.filter(n => !offside(n.id)).length;
+    noLeader.setAttribute('y', onRing === 2 ? G.cy - G.nr * 0.8 : G.cy + 5);
   }
   for (const n of NODES) {
     const v = view[n.id], g = nodeG[n.id], p = pos[n.id] || { x: G.cx, y: G.cy };
     g.style.transform = `translate(${p.x}px, ${p.y}px)`;
     const [circle, name, role, under] = g.children;
-    placeLabel(under, p, n.id !== leader && !isIsolated(v) && pos[n.id]);
+    placeLabel(under, p, n.id !== leader && !offside(n.id) && pos[n.id]);
+    g.style.opacity = away.has(n.id) ? 0.55 : 1;   // the other side: there, but not part of this picture
     circle.setAttribute('stroke', roleColor(v));
-    circle.setAttribute('stroke-dasharray', v && v.reachable ? '' : '5 4');
+    circle.setAttribute('stroke-dasharray', !v || !v.reachable ? '5 4' : away.has(n.id) ? '2 4' : '');
     circle.setAttribute('fill', n.id === selected ? '#37373d' : '#2d2d2d');
     const text = n.id + (n.id === leader ? ' ★' : '');
     if (name.textContent !== text) { name.textContent = text; fitName(name); }
     if (!v || !v.status) { role.textContent = 'no answer'; under.textContent = ''; continue; }
+    // ✂: on the other side, or a node in a partition
+    const cut = away.has(n.id) || (!away.size && isPartitioned(v)) ? '✂ ' : '';
     role.textContent = !v.reachable ? 'DOWN' : isIsolated(v) ? 'ISOLATED' : v.status.role;
-    under.textContent = (G.short   // a shorter line, so neighbors on the ring do not overlap
+    under.textContent = cut + (G.short   // a shorter line, so neighbors on the ring do not overlap
         ? 'T' + v.status.term + ' · ' + v.status.lastLogIndex + '/' + v.status.commitIndex
         : 'T' + v.status.term + ' · log ' + v.status.lastLogIndex + ' · c ' + v.status.commitIndex)
         + (v.delayMs > 0 ? ' · +' + v.delayMs + ' ms' : '');   // FAULT delay
@@ -718,7 +743,7 @@ function drawCluster() {
 let sideKey = '';
 function drawSide() {
   const list = document.getElementById('node-list');
-  const key = selected + '|' + NODES.map(n => n.id + roleColor(view[n.id]) + (view[n.id]?.status?.role || '')).join(',');
+  const key = selected + '|' + NODES.map(n => n.id + roleColor(view[n.id]) + (view[n.id]?.status?.role || '') + away.has(n.id)).join(',');
   if (key === sideKey) return;   // rebuilding the rows on every poll could swallow a click
   sideKey = key;
   list.textContent = '';
@@ -727,7 +752,8 @@ function drawSide() {
     const row = document.createElement('div');
     row.className = 'node-row' + (n.id === selected ? ' sel' : '');
     row.innerHTML = `<span class="dot" style="background:${roleColor(v)}"></span><span>${n.id}</span>
-      <span class="role">${!v || !v.reachable ? 'down' : isIsolated(v) ? 'isolated' : v.status.role.toLowerCase()}</span>`;
+      <span class="role">${!v || !v.reachable ? 'down' : isIsolated(v) ? 'isolated'
+          : away.has(n.id) ? '✂ other side' : v.status.role.toLowerCase()}</span>`;
     row.addEventListener('click', () => select(n.id));
     row.addEventListener('contextmenu', e => openMenu(e, n.id));
     list.appendChild(row);
@@ -782,6 +808,8 @@ function drawDetails() {
       <tr><td>commit</td><td>${s.commitIndex} · applied ${s.lastApplied} · ${s.kvKeys} keys</td></tr>
       <tr><td>election</td><td>${s.lastElection}</td></tr>
       <tr><td>faults</td><td>${v.faults ?? ''}</td></tr>
+      ${away.has(s.id) ? `<tr><td>network</td><td>✂ the other side of the partition ·
+          <a href="${NODES.find(n => n.id === s.id).url}/dashboard.html" target="_blank">open its dashboard</a></td></tr>` : ''}
       <tr><td>switches</td><td>pre-vote ${s.preVoteEnabled ? 'on' : 'off'} · check-quorum ${s.checkQuorumEnabled ? 'on' : 'off'} · read-index ${s.readIndexEnabled ? 'on' : 'off'}</td></tr>
     </table>
     <h3>What ${s.id} knows about its peers</h3>
@@ -791,10 +819,14 @@ function drawDetails() {
 function drawBars() {
   const leader = currentLeader();
   const up = NODES.filter(n => view[n.id]?.reachable).length;
-  const terms = NODES.map(n => view[n.id]?.status?.term || 0);
+  const terms = NODES.filter(n => !away.has(n.id)).map(n => view[n.id]?.status?.term || 0);   // of our side
   const commit = leader ? view[leader].status.commitIndex : '—';
+  // in a partition: the side of this page first, then the other one
+  const sides = away.size
+      ? ` · partition {${NODES.filter(n => !away.has(n.id)).map(n => n.id).join(', ')}} | ✂ {${[...away].join(', ')}}`
+      : '';
   document.getElementById('summary').textContent =
-      `term ${Math.max(...terms)} · leader ${leader ?? 'none'} · commit ${commit} · ${up}/${NODES.length} answering`;
+      `term ${Math.max(...terms)} · leader ${leader ?? 'none'} · commit ${commit} · ${up}/${NODES.length} answering` + sides;
   document.getElementById('st-left').textContent = leader ? `leader ${leader}` : 'no leader';
   document.getElementById('st-right').textContent = `${up}/${NODES.length} nodes answering · poll ${POLL_MS} ms`;
   document.getElementById('status').classList.toggle('trouble', !leader || up < NODES.length);
@@ -829,6 +861,26 @@ async function fault(id, req) {
     out(`${id} FAULT ${req.type}${req.value != null ? ' ' + req.value : ''} -> ${r.faults}`, 'ok');
   } catch (e) { out(`${id} FAULT ${req.type} failed: ${e.message}`, 'err'); }
   poll();
+}
+
+// every node stops sending to the nodes of the other side, so nothing crosses in either direction
+async function split() {
+  const leader = currentLeader();
+  const ids = NODES.map(n => n.id);
+  const def = leader ? [leader, ids.find(id => id !== leader)].join(',') : ids.slice(0, 2).join(',');
+  const answer = prompt('Nodes on ONE side, separated by commas. All the others form the other side:', def);
+  if (answer === null) return;
+  const sideA = answer.split(',').map(s => s.trim()).filter(Boolean);
+  const unknown = sideA.filter(id => !ids.includes(id));
+  if (unknown.length) { out(`split: no node called ${unknown.join(', ')}`, 'err'); return; }
+  const sideB = ids.filter(id => !sideA.includes(id));
+  if (!sideA.length || !sideB.length) { out('split: each side needs at least one node', 'err'); return; }
+  out(`split {${sideA.join(', ')}} | {${sideB.join(', ')}}`);
+  // all requests leave together, so the split happens within a few ms
+  await Promise.all([
+    ...sideA.map(id => fault(id, { type: 'partition', peers: sideB })),
+    ...sideB.map(id => fault(id, { type: 'partition', peers: sideA })),
+  ]);
 }
 
 function askFault(id, type, question, def) {
@@ -878,6 +930,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') menu.style.d
 document.querySelectorAll('.preset').forEach(b => b.addEventListener('click', () => {
   const p = b.dataset.preset;
   if (p === 'heal') { NODES.forEach(n => fault(n.id, { type: 'off' })); return; }
+  if (p === 'split') { split(); return; }   // needs no leader
   const leader = currentLeader();
   if (!leader) { out(`preset "${b.textContent.trim()}": there is no leader right now`, 'err'); return; }
   out(`preset "${b.textContent.trim()}" on the leader ${leader}`);

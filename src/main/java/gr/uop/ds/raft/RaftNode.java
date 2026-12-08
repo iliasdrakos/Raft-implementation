@@ -138,7 +138,7 @@ public class RaftNode {
         for (var e : cluster.entrySet()) {
             if (e.getKey().equals(nodeId)) continue;
             ManagedChannel ch = ManagedChannelBuilder.forTarget(e.getValue())
-                    .usePlaintext().intercept(faults).build();
+                    .usePlaintext().intercept(faults.towards(e.getKey())).build();   // needed for a partition
             channels.put(e.getKey(), ch);
             ch.getState(true);
             peers.put(e.getKey(), RaftServiceGrpc.newBlockingStub(ch));
