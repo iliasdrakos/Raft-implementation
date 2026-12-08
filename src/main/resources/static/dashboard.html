@@ -374,7 +374,7 @@ function isIsolated(v) { return v && v.reachable && v.faults && v.faults.startsW
 // partitioned: alive and in the drawing, but it sends nothing to the other side
 function isPartitioned(v) { return v && v.reachable && v.cutOff && v.cutOff.length > 0; }
 
-// Partition: the page shows the side of each node.
+// Partition: the page shows the side of the node it came from.
 // The nodes of the other side stay in the drawing, apart in the box on the right, marked with ✂.
 let away = new Set();
 function updateSides() {

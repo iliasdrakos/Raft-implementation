@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Runs a whole Raft cluster from only one terminal, The nodes are the lines of cluster.conf
-# (name host gRPC-port HTTP-port). Every node writes its output through `tee`: to this
-# terminal AND to logs/<name>.log. The dashboard is on the HTTP port of any node.
+# Runs a whole Raft cluster in the background. The nodes are the lines of cluster.conf
+# (name host gRPC-port HTTP-port). Every node writes its output to logs/<name>.log.
+# The dashboard is on the HTTP port of any node.
+# Every command returns to bash, except start and logs, which stay and show the logs.
 #
-#   ./cluster.sh start              build, start every node of cluster.conf and stay here:
-#                                   you see all the logs, and you can type
-#                <name> COMMAND   e.g. "tripoli STATUS", "sparti BENCH 500"
-#                start <name>     start a node again, e.g. after a Crash
-#                stop <name>      stop one node (a normal stop, not a crash)
-#                status           which nodes run
-#                quit             stop every node (Ctrl+C and Ctrl+D too)
-#
-#   From a second terminal(only):
-#   ./cluster.sh status | stop [name] | start-node <name> | logs [name] | cmd <name> COMMAND
+#   ./cluster.sh start              build, start every node of cluster.conf and follow their logs
+#                                   (Ctrl+C stops following; the nodes keep running)
+#   ./cluster.sh start <name>       start one node again, e.g. after a crash
+#   ./cluster.sh stop [name]        stop one node, or every node (a normal stop, not a crash)
+#   ./cluster.sh crash <name>       kill one node at once (kill -9), like CRASH in the dashboard
+#   ./cluster.sh status             which nodes run
+#   ./cluster.sh cmd <name> COMMAND as if typed in the node's terminal, e.g. cmd tripoli STATUS:
+#                                   prints the answer of the node and returns
+#   ./cluster.sh logs [name]        follow the logs of one node, or of all (Ctrl+C stops following)
 #   ./cluster.sh clean              stop every node and delete data/ and logs/: a brand new cluster
 #   ./cluster.sh build              only compile (mvn compile and the classpath file), start nothing
 #
@@ -32,7 +32,7 @@ SEP=":"; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) SEP=";" ;; esac   # classpa
 mkdir -p "$STATE" logs
  
 # cluster.conf without comments and blank lines; the nodes themselves check it properly
-members() { sed 's/#.*//' "$CONF" | awk 'NF == 4'; }
+members() { sed 's/#.*//' "$CONF" | tr -d '\r' | awk 'NF == 4'; }   # tr: a file saved on Windows
 names()   { members | awk '{ print $1 }'; }
 known()   { names | grep -qx -- "$1"; }
 url_of()  { members | awk -v n="$1" '$1 == n { print "http://" $2 ":" $4 }'; }
@@ -62,10 +62,10 @@ start_node() {
   # setsid: the node (and its tee) get their own session, so a Ctrl+C here does not kill them;
   # we stop them ourselves, in the right way
   command -v setsid >/dev/null && launch=setsid
-  # `exec java`: the pid we keep is the pid of java itself, not of a shell or of tee.
-  # `> >(tee ...)`: java writes into tee, and tee writes to the log AND to our terminal.
+  # `exec java`: the pid we keep is the pid of java itself, not of a shell.
+  # The output goes only to the log: start and logs show it with tail.
   # shellcheck disable=SC2086   # JAVA_OPTS and RAFT_OPTS hold several options
-  $launch bash -c 'log=$1; shift; exec "$@" > >(exec tee -a "$log") 2>&1' _ "$log" \
+  $launch bash -c 'log=$1; shift; exec "$@" >> "$log" 2>&1' _ "$log" \
        java $JAVA_OPTS -cp "target/classes$SEP$(cat "$STATE/cp.txt")" \
        -Draft.config="$CONF" -Draft.color=false $RAFT_OPTS \
        gr.uop.ds.raft.Raft "$name" 0<> "$in" &
@@ -85,6 +85,14 @@ stop_node() {
 }
  
 stop_all() { local name; for name in $(names); do stop_node "$name"; done; }
+
+crash_node() {   # kill -9: no shutdown at all, like CRASH (Runtime.halt) in the dashboard
+  local name=$1
+  running "$name" || { echo "$name does not run"; return 0; }
+  kill -9 "$(pid_of "$name")"
+  rm -f "$STATE/$name.pid"
+  echo "$name crashed"
+}
  
 status() {
   local name
@@ -101,6 +109,30 @@ send() {   # send <name> <command...>: as if typed in that node's terminal
   echo "$*" > "$STATE/$name.in"
 }
  
+# The answer of a command: the new lines of the log that are not events (an event starts with
+# the time, e.g. "10:35:18.022 ["). We wait until the answer stops growing for 0.6 s,
+# or the node stops: at most 5 s, or 120 s for BENCH, which answers only at the end.
+EVENT='^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} '
+answer() {
+  local name=$1 from=$2 cmd=$3 limit=25 printed=0 quiet=0 got
+  case "${cmd^^}" in BENCH*) limit=600 ;; esac
+  for _ in $(seq "$limit"); do
+    sleep 0.2
+    got=$(tail -n +"$from" "logs/$name.log" | grep -Ev "$EVENT" | tail -n +$((printed + 1)) || true)
+    if [ -n "$got" ]; then
+      printf '%s\n' "$got"
+      printed=$((printed + $(printf '%s\n' "$got" | wc -l)))
+      quiet=0
+    elif ! running "$name"; then
+      echo "$name stopped"; return 0
+    elif [ "$printed" -gt 0 ]; then
+      quiet=$((quiet + 1))
+      [ "$quiet" -ge 3 ] && return 0
+    fi
+  done
+  [ "$printed" -gt 0 ] || echo "(no answer yet: ./cluster.sh logs $name)"
+}
+
 wait_up() {   # until every node answers on its HTTP port; at most ~40 s
   local n up name
   n=$(names | wc -l)
@@ -117,50 +149,43 @@ wait_up() {   # until every node answers on its HTTP port; at most ~40 s
   echo "not every node answers yet: type status, or look in logs/"
 }
  
-console() {   # the keyboard loop of `start`
-  local name rest
-  trap 'echo; stop_all; exit 0' INT TERM
-  echo "type: <name> COMMAND | start <name> | stop <name> | status | quit"
-  while read -r name rest || { stop_all; exit 0; }; do      # Ctrl+D: stop every node
-    case "$name" in
-      "")     ;;
-      quit)   stop_all; exit 0 ;;
-      status) status ;;
-      start)  if [ -n "$rest" ]; then start_node "$rest" || true; else echo "usage: start <name>"; fi ;;
-      stop)   if [ -n "$rest" ]; then stop_node "$rest"; else echo "usage: stop <name>"; fi ;;
-      *)      if ! known "$name"; then
-                echo "unknown node or command \"$name\": $(names | tr '\n' ' ')"
-              elif [ -z "$rest" ]; then
-                echo "usage: $name COMMAND"
-              else
-                send "$name" "$rest" || true
-              fi ;;
-    esac
-  done
-}
- 
 case "${1:-}" in
   start)
+    if [ -n "${2:-}" ]; then                     # start <name>: one node, then back to bash
+      [ -f "$STATE/cp.txt" ] || build
+      start_node "$2"
+      exit
+    fi
     build
+    # follow every log from now on, BEFORE the nodes start, so we miss none of their first lines
+    for name in $(names); do touch "logs/$name.log"; done
+    # shellcheck disable=SC2046   # one argument per log file
+    tail -q -n 0 -F $(names | sed 's|.*|logs/&.log|') &
+    follow=$!
+    trap 'kill "$follow" 2>/dev/null; echo; echo "stopped following: the nodes keep running (./cluster.sh stop)"; exit 0' INT TERM
     for name in $(names); do start_node "$name"; sleep 0.3; done
     wait_up
-    console ;;
-  start-node)
+    echo "following the logs: Ctrl+C stops following, the nodes keep running"
+    wait "$follow" ;;
+  start-node)                                    # the old name of "start <name>"
     [ -n "${2:-}" ] || usage
     [ -f "$STATE/cp.txt" ] || build
     start_node "$2" ;;
   stop)
     if [ -n "${2:-}" ]; then stop_node "$2"; else stop_all; fi ;;
+  crash)
+    [ -n "${2:-}" ] || usage
+    crash_node "$2" ;;
   status)
     status ;;
   cmd)
     [ $# -ge 3 ] || usage
     name=$2; shift 2
     known "$name" || { echo "$name is not in $CONF: $(names | tr '\n' ' ')"; exit 1; }
+    running "$name" || { echo "$name does not run"; exit 1; }
     from=$(( $(wc -l < "logs/$name.log") + 1 ))
     send "$name" "$*"
-    echo "(following logs/$name.log: Ctrl+C stops following, $name keeps running)"
-    tail -n +"$from" -f "logs/$name.log" ;;
+    answer "$name" "$from" "$*" ;;
   logs)
     if [ -n "${2:-}" ]; then tail -n 30 -f "logs/$2.log"; else tail -q -n 5 -f logs/*.log; fi ;;
   clean)
