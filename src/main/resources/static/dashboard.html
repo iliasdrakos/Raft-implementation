@@ -270,6 +270,7 @@ async function poll() {
     }
   }));
   const flows = traffic();
+  keepSides();
   updateSides();
   render();
   sendDots(flows);
@@ -381,6 +382,39 @@ function updateSides() {
   const me = NODES.find(n => n.url === location.origin);
   const v = me && view[me.id];
   away = new Set(v && v.reachable ? v.cutOff : []);
+  // if our node restarted during the split, its own cutOff is empty,
+  // but the other side still cuts it off, so we are still apart
+  if (v && v.reachable) {
+    for (const n of NODES) if (view[n.id]?.reachable && view[n.id].cutOff?.includes(me.id)) away.add(n.id);
+  }
+}
+
+// A partition belongs to the network, not to a node. The faults live in the memory of the node,
+// so a node that restarts during a split comes back with no cutOff, and it would talk to both sides.
+// The page puts it back on its side, but only after a restart the page saw (the node was down,
+// or it has a new startedAt): a partition set on purpose on one side only is left as it is.
+const seenStart = {};   // node -> 'down', or the startedAt we saw last
+function keepSides() {
+  for (const n of NODES) {
+    const v = view[n.id];
+    if (!v || !v.reachable) { seenStart[n.id] = 'down'; continue; }
+    const before = seenStart[n.id];
+    seenStart[n.id] = v.startedAt;
+    if (before === undefined || before === v.startedAt || v.cutOff.length) continue;
+    const other = sideAgainst(n.id);
+    if (!other.length) continue;   // no partition now
+    out(`${n.id} restarted during a split: back on its side, cut off from {${other.join(', ')}}`);
+    fault(n.id, { type: 'partition', peers: other });
+  }
+}
+// The other side of x: the nodes that cut x off, and every node none of them cuts off (their side,
+// also the ones that are down now). The nodes of x's side are cut off by all of them, so they stay out.
+function sideAgainst(x) {
+  const cutters = NODES.filter(n => n.id !== x && view[n.id]?.reachable && view[n.id].cutOff.includes(x))
+                       .map(n => n.id);
+  if (!cutters.length) return [];
+  return NODES.map(n => n.id).filter(id => id !== x &&
+      (cutters.includes(id) || !cutters.some(c => view[c].cutOff.includes(id))));
 }
 // not in the ring and no witness for the cluster: isolated, or on the other side of a partition
 function offside(id) { return isIsolated(view[id]) || away.has(id); }

@@ -30,6 +30,7 @@ public class DashboardServer {
             "server.port", port,
             "server.address", address,   // FAULT and CRASH must be reachable only from this computer
             "server.error.include-message", "always", // a 400 says why, e.g. "drop" needs a "value"
+            "spring.web.resources.cache.cachecontrol.no-cache", "true", // the browser asks again on every load, so a rebuilt page is never stale
             "logging.level.root", "WARN"));  // keep the terminal for the Raft log
         return app.run();
     }
