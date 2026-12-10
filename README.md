@@ -117,7 +117,9 @@
 - **Timeline** με τα γεγονότα όλων των κόμβων σε μία σειρά, και **Terminal** για εντολές (`PUT x 5`, `GET x`, ...)·
 - σφάλματα με δεξί κλικ σε κόμβο: `Isolate`, `Drop %`, `Delay`, `NoReply`, `Off`, `Crash`. Με `Delay`, οι κουκκίδες στις γραμμές του κόμβου αργούν όσο το delay, και κάτω από τον κόμβο γράφει `+50 ms`·
 - **διαμερισμός δικτύου:** `⚔ Split the cluster…` στα Presets, π.χ. `tripoli, nafplio, sparti`· οι υπόλοιποι γίνονται η άλλη πλευρά, και το `✚ Heal all` τον αίρει. Κάθε σελίδα δείχνει την πλευρά του **δικού της** κόμβου: στο `:8081` (tripoli) η πλειοψηφία με τον leader της, στο `:8083` (kalamata) η μειοψηφία χωρίς leader. Οι κόμβοι της άλλης πλευράς μένουν στη σελίδα, θαμποί, στο πλαίσιο `✂ other side` δεξιά· με κλικ σε έναν από αυτούς, τα στοιχεία του έχουν σύνδεσμο «open its dashboard» για τη σελίδα της δικής του πλευράς. Τα RPC κόβονται μέσα στον κόμβο (`FaultInjector`), οπότε το HTTP του dashboard δουλεύει κανονικά προς όλους·
-- αν σταματήσει να απαντά ο κόμβος από τον οποίο άνοιξε η σελίδα η σελίδα μεταφέρεται μόνη της στον επόμενο κόμβο που απαντά. Αυτό ισχύει και με F5: ένας service worker κρατά αντίγραφο της σελίδας στον browser, οπότε η σελίδα ανοίγει ακόμα κι όταν ο κόμβος της έχει πέσει, και μεταφέρεται.
+- αν σταματήσει να απαντά ο κόμβος από τον οποίο άνοιξε η σελίδα η σελίδα μεταφέρεται μόνη της στον επόμενο κόμβο που απαντά. Αυτό ισχύει και με F5: ένας service worker κρατά αντίγραφο της σελίδας στον browser, οπότε η σελίδα ανοίγει ακόμα κι όταν ο κόμβος της έχει πέσει, και μεταφέρεται·
+- ένας κόμβος που ξεκινά ξανά όσο διαρκεί ένας διαμερισμός επιστρέφει στην πλευρά του (η σελίδα του ξαναστέλνει το `partition`)·
+- αν δεν απαντά **κανένας** κόμβος (`docker compose stop`, `./cluster.sh stop`), η σελίδα γράφει «The cluster is not running» αντί να δείχνει την τελευταία κατάσταση σαν να ήταν τρέχουσα, και συνεχίζει να ρωτάει. Μόλις απαντήσει ένας κόμβος, ξαναφορτώνεται από αυτόν, με νέο timeline.
 
 API ανά κόμβο: `GET /status`, `GET /events?after=N`, `GET /cluster`, `POST /fault`, `POST /command`, `POST /crash`.
 
@@ -173,7 +175,116 @@ raft-kv/
 
 ## Εκτέλεση
 
-Χρειάζονται **Java 21** και **Maven**. Το `cluster.sh` θέλει bash (Linux ή macOS). Εναλλακτικά, με **Docker** δεν χρειάζεται τίποτα από αυτά, και δουλεύει και στα Windows (ενότητα 4).
+Υπάρχουν δύο τρόποι: το `cluster.sh`, που τρέχει όλους τους κόμβους ως διεργασίες Java στον υπολογιστή σου, και το **Docker**, όπου κάθε κόμβος έχει δικό του container. Η ενότητα 0 λέει τι εγκαθιστάς για τον καθένα.
+
+### 0. Εγκατάσταση των εργαλείων
+
+| Τρόπος | Τι χρειάζεται | Λειτουργικό |
+|---|---|---|
+| `cluster.sh` (ενότητα 2) | Git, **Java 21** (JDK, όχι μόνο JRE), **Maven** 3.6.3 ή νεότερο, bash, curl | Linux. Στα Windows μέσα σε WSL2. Στο macOS λείπει το `setsid`, άρα εκεί προτίμησε το Docker |
+| Docker (ενότητα 4) | Git, **Docker** με **Compose v2** (η εντολή `docker compose`, όχι η παλιά `docker-compose`), bash για τα `docker.sh` και `partition.sh` | Linux, Windows, macOS. Java και Maven δεν χρειάζονται: το compile γίνεται μέσα στο image |
+| IDE (προαιρετικά) | VS Code με το *Extension Pack for Java*, ή IntelliJ IDEA. Θέλει Java 21 και Maven | όλα |
+
+#### Linux (Ubuntu, Linux Mint, Debian)
+
+**Java, Maven, Git, curl:**
+
+```bash
+sudo apt update
+sudo apt install git curl openjdk-21-jdk maven
+```
+
+**Docker Engine** από το αποθετήριο του Docker (οι οδηγίες του Docker για Ubuntu· δουλεύουν και στο Linux Mint, γιατί το `UBUNTU_CODENAME` δίνει την έκδοση Ubuntu πάνω στην οποία βασίζεται). Στο Debian, άλλαξε το `ubuntu` σε `debian` στις δύο διευθύνσεις.
+
+```bash
+sudo apt install ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+sudo tee /etc/apt/sources.list.d/docker.sources <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+sudo apt update
+sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+**Docker χωρίς `sudo`:** ο χρήστης μπαίνει στην ομάδα `docker`. Ισχύει από το **επόμενο login** (αποσύνδεση και σύνδεση, ή επανεκκίνηση)· ένα νέο terminal δεν αρκεί.
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+Η ομάδα `docker` δίνει ουσιαστικά δικαιώματα root, γιατί ο daemon του Docker τρέχει ως root. Σε δικό σου μηχάνημα είναι το συνηθισμένο.
+
+#### Windows
+
+1. **Git for Windows** (https://git-scm.com/download/win). Μαζί έρχεται το **Git Bash**, όπου τρέχουν τα `docker.sh` και `partition.sh`. Πριν από το `git clone`, γράψε στο Git Bash:
+   ```bash
+   git config --global core.autocrlf input
+   ```
+   Χωρίς αυτό, το Git μπορεί να γράψει τα `.sh` με τέλος γραμμής των Windows, και το bash τα απορρίπτει (δες «Συνηθισμένα προβλήματα»).
+2. **Docker Desktop** (https://www.docker.com/products/docker-desktop/), με το WSL 2 backend. Αν ζητήσει WSL, σε PowerShell ως διαχειριστής: `wsl --install`, και επανεκκίνηση. Το Docker Desktop πρέπει να είναι ανοιχτό για να δουλεύει το `docker`.
+3. Προαιρετικά, για IDE ή για εκτέλεση χωρίς Docker: **Java 21** (Temurin, https://adoptium.net, με επιλεγμένο το «Set JAVA_HOME»· ή `winget install EclipseAdoptium.Temurin.21.JDK`) και **Maven** (https://maven.apache.org/download.cgi: αποσυμπίεση του zip και ο φάκελος `bin` στο `Path`).
+
+Το `cluster.sh` δεν τρέχει στο Git Bash (θέλει `setsid` και `mkfifo`). Στα Windows χρησιμοποίησε το Docker, ή το `cluster.sh` μέσα σε WSL2 (Ubuntu), με τις οδηγίες του Linux.
+
+#### macOS
+
+Docker Desktop για Mac (https://www.docker.com/products/docker-desktop/). Για IDE ή εκτέλεση χωρίς Docker, με Homebrew:
+
+```bash
+brew install openjdk@21 maven
+export PATH="$(brew --prefix openjdk@21)/bin:$PATH"   # και στο ~/.zshrc, για να μείνει
+```
+
+#### Έλεγχος
+
+```bash
+git --version
+java -version              # 21.x
+mvn -v                     # η γραμμή "Java version" πρέπει να λέει 21
+docker --version
+docker compose version     # v2.x
+docker run --rm hello-world
+```
+
+Αν το `mvn -v` δείχνει άλλη Java από το `java -version`, το Maven διαβάζει το `JAVA_HOME`: βάλε το `JAVA_HOME` στον φάκελο του JDK 21.
+
+#### Πρώτη εκτέλεση
+
+```bash
+git clone https://github.com/iliasdrakos/Raft-implementation.git
+cd Raft-implementation
+
+# με Docker
+./docker.sh
+docker compose up -d --build
+
+# ή με το cluster.sh (Linux)
+./cluster.sh start
+```
+
+Μετά, άνοιξε `http://127.0.0.1:8081/dashboard.html`. Τα scripts είναι ήδη εκτελέσιμα στο git· αν το σύστημα αρχείων σου το χάσει, `chmod +x cluster.sh docker.sh partition.sh`, ή τρέξε τα ως `bash cluster.sh ...`.
+
+#### Συνηθισμένα προβλήματα
+
+| Μήνυμα | Αιτία | Λύση |
+|---|---|---|
+| `permission denied while trying to connect to the Docker daemon socket` | ο χρήστης δεν είναι στην ομάδα `docker`, ή δεν έχει γίνει νέο login | `sudo usermod -aG docker $USER`, αποσύνδεση και σύνδεση |
+| `/usr/bin/env: 'bash\r': No such file or directory` | τα `.sh` έχουν τέλος γραμμής των Windows | `git config --global core.autocrlf input` και νέο clone, ή `sed -i 's/\r$//' *.sh` |
+| `./cluster.sh: Permission denied` | το αρχείο δεν είναι εκτελέσιμο | `chmod +x cluster.sh`, ή `bash cluster.sh start` |
+| `release version 21 not supported` ή `invalid target release: 21` | το Maven τρέχει με παλιότερη Java | `JAVA_HOME` στο JDK 21, έλεγχος με `mvn -v` |
+| `port is already allocated` ή `Address already in use` | τρέχει ήδη ένα cluster (π.χ. `cluster.sh` και Docker μαζί) | `./cluster.sh stop` ή `docker compose down` |
+| `Cannot connect to the Docker daemon` | ο daemon δεν τρέχει | Linux: `sudo systemctl start docker`. Windows και macOS: άνοιξε το Docker Desktop |
+| `WARNING ... Failed to resolve name` στην εκκίνηση του Docker | τα containers ξεκινούν μαζί, και ένα όνομα υπάρχει στο DNS μόνο όταν ξεκινήσει το container του | τίποτα: σβήνει σε λίγα δευτερόλεπτα |
+| `network raft-kv_default not found` στο `partition.sh` | `docker-compose.yml` από παλιότερη έκδοση | `./docker.sh` και `docker compose up -d` |
+| το VS Code δείχνει σφάλματα, ενώ το `mvn compile` περνά | ο Java Language Server κράτησε παλιά κατάσταση | `mvn compile` μία φορά, μετά Command Palette → *Java: Clean Java Language Server Workspace* |
+| το dashboard δείχνει την παλιά σελίδα μετά από `--build` | η ανοιχτή καρτέλα τρέχει τον κώδικα που φόρτωσε | F5 |
 
 ### 1. Ποιοι κόμβοι: `cluster.conf`
 
@@ -413,7 +524,7 @@ java -cp target/classes gr.uop.ds.raft.LinearizabilityChecker logs/history.csv
 - Τα μέλη του cluster ορίζονται στην εκκίνηση και δεν αλλάζουν όσο τρέχει (δεν υλοποιείται αλλαγή μελών).
 - Τα πειράματα τρέχουν όλους τους κόμβους στο ίδιο μηχάνημα: μνήμη και CPU είναι κοινές. Χωρίς Docker, ένας νεκρός κόμβος απαντά αμέσως «connection refused». Με Docker κάθε κόμβος έχει δική του διεύθυνση, όμως όλοι μοιράζονται το ίδιο φυσικό μηχάνημα.
 - Το dashboard ανοίγει μόνο από τον ίδιο υπολογιστή, επίτηδες, γιατί από εκεί γίνονται `FAULT` και `CRASH`. Χωρίς Docker το HTTP API ακούει στο `127.0.0.1`. Στο Docker ακούει σε όλες τις διευθύνσεις του container, αλλά οι θύρες εκτίθενται μόνο στο `127.0.0.1` του υπολογιστή.
-- Το `cluster.sh` θέλει bash, `setsid` και `mkfifo` (Linux, macOS). Στα Windows οι κόμβοι ξεκινούν με Docker ή με την εκτέλεση χωρίς script.
+- Το `cluster.sh` θέλει bash, `setsid` και `mkfifo` (Linux, ή WSL2 στα Windows). Στο macOS λείπει το `setsid`. Εκεί, και στα Windows χωρίς WSL2, οι κόμβοι ξεκινούν με Docker ή με την εκτέλεση χωρίς script.
 - Με το `partition.sh`, οι κόμβοι του δεύτερου δικτύου δεν φαίνονται στο dashboard όσο κρατά η διαμέριση.
 - Η πρώτη εκλογή μετά από restart ενός κόμβου είναι ~100 ms πιο αργή (ο κώδικας του gRPC τρέχει για πρώτη φορά στο JVM).
 - Δεν υπάρχουν snapshots / log compaction: το `log.bin` μεγαλώνει συνέχεια και ξαναγράφεται ολόκληρο στον δίσκο.
@@ -423,10 +534,10 @@ java -cp target/classes gr.uop.ds.raft.LinearizabilityChecker logs/history.csv
 
 ## Επόμενα βήματα
 
-1. Διαμέριση που φαίνεται ολόκληρη στο dashboard, και διακοπές ανά σύνδεση, π.χ. {1,2} | {3,4,5} ή μόνο προς μία κατεύθυνση.
-2. Integration tests (πτώση leader, διαμέριση, restart) και CRC στο `log.bin`.
+1. Integration tests (πτώση leader, διαμέριση, restart) και CRC στο `log.bin`.
+2. Ξανά οι μετρήσεις με `FAULT delay`, που από το `b7904c3` καθυστερεί και τα εξερχόμενα RPC.
 3. Snapshots και log compaction.
-4. Benchmarks με 3/5/7 κόμβους και αυξανόμενο φόρτο, Toxiproxy στο Docker.
+4. Benchmarks με 3/5/7 κόμβους, ταυτόχρονους clients και αυξανόμενο φόρτο.
 
 ---
 

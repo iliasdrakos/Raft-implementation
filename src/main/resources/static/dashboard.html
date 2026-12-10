@@ -61,6 +61,11 @@
   body.dragging .node-g { transition: none; }
   #status { grid-area: status; background: #007acc; color: #fff; display: flex; align-items: center; gap: 18px; padding: 0 10px; font-size: 12px; }
   #status.trouble { background: #a1260d; }
+  /* covers the old picture when no node answers */
+  #down { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center;
+          justify-content: center; gap: 10px; background: rgba(30, 30, 30, .88); text-align: center; }
+  #down[hidden] { display: none; }
+  #down b { font-size: 18px; color: #f14c4c; }
   h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); margin: 12px 12px 6px; }
 
   /* side bar: available nodes and presets */
@@ -180,7 +185,7 @@
     </div>
   </div><div class="sash v" id="sash-side"></div></div>
 
-  <div id="main"><svg id="cluster" viewBox="0 0 700 420"></svg>
+  <div id="main"><div id="down" hidden></div><svg id="cluster" viewBox="0 0 700 420"></svg>
     <div class="speed" title="Only the drawing gets slower. The cluster keeps its real timing.">
       <span class="label">dots (screen only):</span>
       <button data-slow="1">1×</button><button data-slow="2">½×</button>
@@ -269,12 +274,45 @@ async function poll() {
       view[n.id] = { ...(view[n.id] || {}), reachable: false };   // keep the last status, but mark it as old
     }
   }));
+  if (watchCluster()) return;   // nothing new to draw when no node answers
   const flows = traffic();
   keepSides();
   updateSides();
   render();
   sendDots(flows);
   watchOrigin();
+}
+
+// When the whole cluster is stopped no node answers
+// so we cover the old picture and say that the cluster is not running
+// We keep asking and when a node answers again we load the page from it
+// so we get a new timeline and the newest version of the page
+let allDownPolls = 0, lastAnswerAt = Date.now();
+function watchCluster() {
+  const up = NODES.filter(n => view[n.id]?.reachable);
+  if (up.length) {
+    lastAnswerAt = Date.now();
+    if (allDownPolls < 3) { allDownPolls = 0; return false; }
+    // the node of this page if it answers, otherwise the first one that does
+    const target = up.find(n => n.url === location.origin) || up[0];
+    out(`${target.id} answers again: loading the page from it`);
+    location.replace(target.url + location.pathname + location.search + location.hash);
+    return true;
+  }
+  if (++allDownPolls < 3) return false;   // 3 polls like watchOrigin so one lost poll is not a stop
+  if (allDownPolls === 3) out('no node answers: the cluster is not running', 'err');
+  const since = new Date(lastAnswerAt).toLocaleTimeString('en-GB');   // 24 hour time like the logs
+  const box = document.getElementById('down');
+  box.hidden = false;
+  box.innerHTML = `<b>The cluster is not running</b>
+    <span>none of the ${NODES.length} nodes has answered since ${since}</span>
+    <span class="muted">this page keeps asking every ${POLL_MS} ms and loads again when a node answers
+      (./cluster.sh start, or docker compose up -d)</span>`;
+  document.getElementById('summary').textContent = `cluster not running · 0/${NODES.length} answering`;
+  document.getElementById('st-left').textContent = 'cluster not running';
+  document.getElementById('st-right').textContent = `0/${NODES.length} nodes answering · poll ${POLL_MS} ms`;
+  document.getElementById('status').classList.add('trouble');
+  return true;
 }
 
 // The node that served this page. If it stops answering, the page moves to the
