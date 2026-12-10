@@ -2,6 +2,7 @@ package gr.uop.ds.raft;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -75,6 +76,11 @@ public final class ClusterConfig {
             String host = parts[1];
             int grpcPort = parsePort(parts[2], file, lineNo);
             int httpPort = parsePort(parts[3], file, lineNo);
+            if (!validHost(host, grpcPort)) {
+                throw new IllegalArgumentException(file + ":" + lineNo + ": \"" + host
+                        + "\" is not a valid host name, use only letters, digits, '-' and '.' (for example \""
+                        + host.replace('_', '-') + "\")");
+            }
 
             if (!ids.add(id)) {
                 throw new IllegalArgumentException(file + ":" + lineNo + ": duplicate name \"" + id + "\"");
@@ -111,6 +117,18 @@ public final class ClusterConfig {
             return port;
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException(file + ":" + lineNo + ": \"" + text + "\" is not a port (1..65535)");
+        }
+    }
+
+    /**
+     * gRPC reads the host with java.net.URI and URI finds no host in a name like <name> <surname>
+     * so without this check the other nodes stop at startup when they make a channel to it
+     */
+    private static boolean validHost(String host, int port) {
+        try {
+            return URI.create("//" + host + ":" + port).getHost() != null;
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 
